@@ -4,6 +4,7 @@ import {
   jobActive,
   maintenanceAccessExpired,
   readMaintenance,
+  setGeodataAuto,
   startMaintenance,
 } from '~/utils/router-maintenance'
 
@@ -14,6 +15,19 @@ export function useGeodataVersionCheck() {
     mutationFn: checkGeodataVersion,
     onSuccess: (result) => {
       client.setQueryData(['router-maintenance'], (previous: typeof result | undefined) => ({ ...previous, ...result }))
+    },
+  })
+}
+
+export function useGeodataAuto() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationKey: ['geodata-auto-set'],
+    mutationFn: (input: { enabled: boolean; intervalHours: number }) =>
+      setGeodataAuto(input.enabled, input.intervalHours),
+    onSuccess: (result) => {
+      client.setQueryData(['router-maintenance'], (previous: typeof result | undefined) => ({ ...previous, ...result }))
+      client.invalidateQueries({ queryKey: ['router-maintenance'] })
     },
   })
 }

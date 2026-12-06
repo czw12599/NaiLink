@@ -66,6 +66,13 @@ export interface MaintenanceStatus {
   geodata?: { version: string; tag: string; checked: number }
   geodata_check?: { version?: string; tag?: string; checked: number; code?: string }
   geodata_custom?: boolean
+  geodata_auto?: {
+    enabled: boolean
+    interval_hours: number
+    last_check?: number
+    last_update?: number
+    last_code?: string
+  }
   job?: MaintenanceJob
   cores?: CoreStatus
 }
@@ -151,6 +158,8 @@ export const maintenanceMessages: Record<string, string> = {
   backup_failed: '配置备份失败，已停止更新。',
   service_not_ready: '新版本管理服务未就绪，请查看运行日志；现有节点和备份保留。',
   custom_geodata: '检测到自定义 GeoIP/GeoSite，已保留原文件。本入口仅更新 NaiLink 独立管理的规则库。',
+  invalid_geodata_auto: '自动更新设置无效，请重新选择后再保存。',
+  cron_failed: '写入系统定时任务失败，自动更新设置未保存。',
   invalid_geodata: '规则库格式或内容校验失败，未替换旧版。',
   configuration_modified: '当前有未应用配置，请先应用或恢复这些配置，再更新规则库。',
   apply_failed: '新规则库加载失败，已恢复旧版。',
@@ -257,7 +266,7 @@ export function newerVersion(next: string, current: string) {
 }
 
 async function maintenanceRPC(
-  method: 'maintenance' | 'maintain',
+  method: 'maintenance' | 'maintain' | 'geodata_auto',
   action?: string,
   requestID?: string,
 ): Promise<MaintenanceStatus> {
@@ -276,7 +285,15 @@ async function maintenanceRPC(
       object: 'daed-router',
       method,
       params:
-        method === 'maintain' ? (requestID ? ['action', 'request_id'] : ['action']) : action ? ['check_geodata'] : [],
+        method === 'maintain'
+          ? requestID
+            ? ['action', 'request_id']
+            : ['action']
+          : method === 'geodata_auto'
+            ? ['enabled', 'interval_hours']
+            : action
+              ? ['check_geodata']
+              : [],
       expect: {},
       raise: true,
       reject: true,
@@ -301,6 +318,11 @@ export const readMaintenance = () => maintenanceRPC('maintenance')
 export const checkGeodataVersion = async () => {
   const result = await maintenanceRPC('maintenance', '1')
   if (!result.geodata_check) throw new Error('规则版本检查接口尚未就绪，请刷新后台后重试。')
+  return result
+}
+export const setGeodataAuto = async (enabled: boolean, intervalHours: number) => {
+  const result = await maintenanceRPC('geodata_auto', enabled ? '1' : '0', String(intervalHours))
+  if (!result.geodata_auto) throw new Error('自动更新设置接口尚未就绪，请刷新后台后重试。')
   return result
 }
 export const startMaintenance = (action: MaintenanceAction) => maintenanceRPC('maintain', action)

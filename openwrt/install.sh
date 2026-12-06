@@ -681,6 +681,11 @@ uninstall_daed() {
 	# Package scripts must not have restarted NaiLink before data is cleared.
 	if pidof daed >/dev/null 2>&1; then fail 'NaiLink restarted during removal; data was retained.'; fi
 	# Fixed paths only; never follow data directory symlinks or touch other apps.
+	# Remove the geodata auto-update entry so cron never calls a deleted binary.
+	if [ -f /etc/crontabs/root ]; then
+		sed -i '/# nailink-geodata-auto/d' /etc/crontabs/root
+		/etc/init.d/cron restart >/dev/null 2>&1 || :
+	fi
 	rm -rf /etc/daed
 	rm -rf /var/run/daed-maintenance
 	rm -f /usr/libexec/daed/nailink-maintenance

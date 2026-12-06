@@ -1025,3 +1025,83 @@ func TestMaintenanceCommandAllowsRecoveryTrapAndStopsChildren(t *testing.T) {
 		t.Fatal("orphan installer child is still running")
 	}
 }
+
+func TestGeodataAutoSettingsAndCronLifecycle(t *testing.T) {
+	m := maintenanceFixture(t)
+	m.crontabFile = filepath.Join(t.TempDir(), "crontabs", "root")
+	if err := os.MkdirAll(filepath.Dir(m.crontabFile), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(m.crontabFile, []byte("0 3 * * * /root/other.sh\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.loadGeodataAuto(); got.Enabled || got.IntervalHours != 24 {
+		t.Fatalf("unexpected defaults: %+v", got)
+	}
+	t.Setenv("NAILINK_GEODATA_AUTO_ENABLED", "1")
+	t.Setenv("NAILINK_GEODATA_AUTO_INTERVAL", "168")
+	status := m.setGeodataAuto()
+	if !status.Success || status.GeodataAuto == nil || !status.GeodataAuto.Enabled || status.GeodataAuto.IntervalHours != 168 {
+		t.Fatalf("unexpected enable result: %+v", status)
+	}
+	data, err := os.ReadFile(m.crontabFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), geodataAutoCronLine) || !strings.Contains(string(data), "/root/other.sh") {
+		t.Fatalf("cron entry missing or user line lost: %q", data)
+	}
+	if got := m.loadGeodataAuto(); !got.Enabled || got.IntervalHours != 168 {
+		t.Fatalf("settings did not persist: %+v", got)
+	}
+	t.Setenv("NAILINK_GEODATA_AUTO_ENABLED", "0")
+	t.Setenv("NAILINK_GEODATA_AUTO_INTERVAL", "24")
+	status = m.setGeodataAuto()
+	if !status.Success || status.GeodataAuto == nil || status.GeodataAuto.Enabled {
+		t.Fatalf("unexpected disable result: %+v", status)
+	}
+	data, err = os.ReadFile(m.crontabFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), geodataAutoCronMarker) || !strings.Contains(string(data), "/root/other.sh") {
+		t.Fatalf("cron entry not removed cleanly: %q", data)
+	}
+}
+
+func TestGeodataAutoRejectsInvalidSettings(t *testing.T) {
+	m := maintenanceFixture(t)
+	m.crontabFile = filepath.Join(t.TempDir(), "root")
+	t.Setenv("NAILINK_GEODATA_AUTO_ENABLED", "yes")
+	t.Setenv("NAILINK_GEODATA_AUTO_INTERVAL", "24")
+	if status := m.setGeodataAuto(); status.Code != "invalid_geodata_auto" {
+		t.Fatalf("expected invalid_geodata_auto, got %+v", status)
+	}
+	t.Setenv("NAILINK_GEODATA_AUTO_ENABLED", "1")
+	t.Setenv("NAILINK_GEODATA_AUTO_INTERVAL", "12")
+	if status := m.setGeodataAuto(); status.Code != "invalid_geodata_auto" {
+		t.Fatalf("expected invalid_geodata_auto, got %+v", status)
+	}
+}
+
+func TestGeodataAutoRunSkipsWhenDisabledOrNotDue(t *testing.T) {
+	m := maintenanceFixture(t)
+	m.crontabFile = filepath.Join(t.TempDir(), "root")
+	// Disabled: the run must not check or record anything.
+	m.runGeodataAuto(context.Background())
+	if got := m.loadGeodataAuto(); got.LastCheck != 0 || got.LastCode != "" {
+		t.Fatalf("disabled run changed settings: %+v", got)
+	}
+	// Enabled but checked just now: not due, so no upstream check is recorded.
+	settings := geodataAutoSettings{Enabled: true, IntervalHours: 24, LastCheck: m.now().Unix()}
+	if err := m.saveGeodataAuto(settings); err != nil {
+		t.Fatal(err)
+	}
+	status := m.runGeodataAuto(context.Background())
+	if status.GeodataCheck != nil {
+		t.Fatalf("not-due run performed a check: %+v", status.GeodataCheck)
+	}
+	if got := m.loadGeodataAuto(); got.LastCode != "" {
+		t.Fatalf("not-due run recorded a result: %+v", got)
+	}
+}

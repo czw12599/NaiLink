@@ -4,7 +4,9 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
@@ -380,4 +382,202 @@ func (m *maintenanceManager) updateGeodata(ctx context.Context, job *maintenance
 		}
 	}
 	return nil
+}
+
+// ---- Geodata automatic updates ----
+//
+// Manual updates stay available in the dialog at all times. When the user
+// enables automatic updates, a marker line in the system crontab wakes
+// geodata_auto_run every six hours; a run only downloads when the configured
+// interval has elapsed and the upstream batch is newer than the active one.
+// The download itself reuses updateGeodata, so validation, activation and
+// rollback behave exactly like a manual update.
+
+type geodataAutoSettings struct {
+	Enabled       bool   `json:"enabled"`
+	IntervalHours int    `json:"interval_hours"`
+	LastCheck     int64  `json:"last_check,omitempty"`
+	LastUpdate    int64  `json:"last_update,omitempty"`
+	LastCode      string `json:"last_code,omitempty"`
+}
+
+const geodataAutoCronMarker = "# nailink-geodata-auto"
+const geodataAutoCronLine = "13 */6 * * * /usr/libexec/daed/luci-proxy --maintenance geodata_auto_run " + geodataAutoCronMarker
+
+func (m *maintenanceManager) geodataAutoPath() string {
+	return filepath.Join(m.configDir, "geodata", "auto-update.json")
+}
+
+func (m *maintenanceManager) loadGeodataAuto() geodataAutoSettings {
+	settings := geodataAutoSettings{IntervalHours: 24}
+	if err := readMaintenanceJSON(m.geodataAutoPath(), &settings); err != nil {
+		return geodataAutoSettings{IntervalHours: 24}
+	}
+	if settings.IntervalHours != 24 && settings.IntervalHours != 168 {
+		settings.IntervalHours = 24
+	}
+	return settings
+}
+
+func (m *maintenanceManager) saveGeodataAuto(settings geodataAutoSettings) error {
+	return writeMaintenanceJSON(m.geodataAutoPath(), settings)
+}
+
+// Settings arrive through the environment because the rpcd entry point only
+// forwards fixed positional arguments, the same channel first-install core
+// archives already use.
+func (m *maintenanceManager) setGeodataAuto() maintenanceStatus {
+	settings := m.loadGeodataAuto()
+	switch os.Getenv("NAILINK_GEODATA_AUTO_ENABLED") {
+	case "1", "true":
+		settings.Enabled = true
+	case "0", "false":
+		settings.Enabled = false
+	default:
+		return maintenanceStatus{Code: "invalid_geodata_auto"}
+	}
+	switch os.Getenv("NAILINK_GEODATA_AUTO_INTERVAL") {
+	case "24":
+		settings.IntervalHours = 24
+	case "168":
+		settings.IntervalHours = 168
+	default:
+		return maintenanceStatus{Code: "invalid_geodata_auto"}
+	}
+	if err := m.syncGeodataAutoCron(settings.Enabled); err != nil {
+		return maintenanceStatus{Code: "cron_failed"}
+	}
+	if err := m.saveGeodataAuto(settings); err != nil {
+		return maintenanceStatus{Code: "state_failed"}
+	}
+	return m.status()
+}
+
+func (m *maintenanceManager) syncGeodataAutoCron(enabled bool) error {
+	path := m.crontabFile
+	if path == "" {
+		path = "/etc/crontabs/root"
+	}
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	var lines []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.Contains(line, geodataAutoCronMarker) {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if enabled {
+		lines = append(lines, geodataAutoCronLine)
+	}
+	content := strings.Join(lines, "\n")
+	if content != "" {
+		content += "\n"
+	}
+	if err = os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
+	mode := os.FileMode(0600)
+	if info, e := os.Lstat(path); e == nil {
+		mode = info.Mode().Perm()
+	}
+	temporary, err := os.CreateTemp(filepath.Dir(path), ".crontab-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temporary.Name())
+	if _, err = temporary.WriteString(content); err == nil {
+		err = temporary.Chmod(mode)
+	}
+	if closeErr := temporary.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if err = os.Rename(temporary.Name(), path); err != nil {
+		return err
+	}
+	// BusyBox crond rescans the crontab directory, but a restart makes the
+	// change effective immediately on firmware where it does not.
+	if _, err = os.Stat("/etc/init.d/cron"); err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_, _ = m.run(ctx, "/etc/init.d/cron", "restart")
+		cancel()
+	}
+	return nil
+}
+
+func (m *maintenanceManager) runGeodataAuto(parent context.Context) maintenanceStatus {
+	settings := m.loadGeodataAuto()
+	if !settings.Enabled {
+		return m.status()
+	}
+	if settings.LastCheck > 0 {
+		if elapsed := m.now().Unix() - settings.LastCheck; elapsed >= 0 && elapsed < int64(settings.IntervalHours)*3600 {
+			return m.status()
+		}
+	}
+	lock, err := maintenanceLock(m.lockFile, false)
+	if err != nil {
+		// A manual maintenance task owns the lock; the next tick retries.
+		return m.status()
+	}
+	defer lock.Close()
+	var existing maintenanceJob
+	if readMaintenanceJSON(filepath.Join(m.stateDir, "job.json"), &existing) == nil &&
+		(existing.State == "running" || existing.State == "queued" && !queuedMaintenanceStale(existing.Updated, m.now().Unix())) {
+		return m.status()
+	}
+	checked := m.checkGeodataLatest(parent)
+	settings.LastCheck = m.now().Unix()
+	latest := ""
+	if checked.GeodataCheck != nil && checked.GeodataCheck.Code == "" {
+		latest = checked.GeodataCheck.Tag
+	}
+	if latest == "" {
+		settings.LastCode = "check_failed"
+		_ = m.saveGeodataAuto(settings)
+		return m.status()
+	}
+	current := ""
+	var currentVersion releaseInfo
+	if readMaintenanceJSON(filepath.Join(m.configDir, "geodata", "current", "version.json"), &currentVersion) == nil {
+		current = currentVersion.Tag
+	}
+	if current == latest {
+		settings.LastCode = "already_latest"
+		_ = m.saveGeodataAuto(settings)
+		return m.status()
+	}
+	id := make([]byte, 12)
+	if _, err = rand.Read(id); err != nil {
+		settings.LastCode = "state_failed"
+		_ = m.saveGeodataAuto(settings)
+		return m.status()
+	}
+	job := maintenanceJob{ID: hex.EncodeToString(id), Action: "geodata", State: "running", Started: m.now().Unix()}
+	_ = m.save(&job, "checking")
+	ctx, cancel := context.WithTimeout(parent, 12*time.Minute)
+	err = m.updateGeodata(ctx, &job)
+	cancel()
+	job.State = "success"
+	if err != nil {
+		job.State = "error"
+		job.Code = maintenanceCode(err)
+		settings.LastCode = job.Code
+	} else if job.Code == "already_latest" {
+		settings.LastCode = "already_latest"
+	} else {
+		settings.LastCode = "updated"
+		settings.LastUpdate = m.now().Unix()
+	}
+	_ = m.save(&job, "finished")
+	_ = m.saveGeodataAuto(settings)
+	return m.status()
 }

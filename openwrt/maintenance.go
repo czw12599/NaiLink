@@ -76,11 +76,12 @@ type maintenanceStatus struct {
 	Geodata       *releaseInfo           `json:"geodata,omitempty"`
 	GeodataCheck  *geodataReleaseCheck   `json:"geodata_check,omitempty"`
 	GeodataCustom bool                   `json:"geodata_custom,omitempty"`
+	GeodataAuto   *geodataAutoSettings   `json:"geodata_auto,omitempty"`
 	Cores         *coreMaintenanceStatus `json:"cores,omitempty"`
 }
 type maintenanceManager struct {
 	stateDir, configDir, versionFile, lockFile, installLock, initScript string
-	coreBinary, mihomoBinary, extraRoot                                 string
+	coreBinary, mihomoBinary, extraRoot, crontabFile                    string
 	fetch                                                               func(context.Context, string, string, int64) error
 	run                                                                 func(context.Context, ...string) ([]byte, error)
 	graph                                                               func(context.Context, string, any) error
@@ -90,7 +91,8 @@ type maintenanceManager struct {
 func newMaintenance(configDir string) *maintenanceManager {
 	m := &maintenanceManager{stateDir: "/var/run/daed-maintenance", configDir: configDir,
 		versionFile: "/usr/share/daed-router/version", lockFile: "/var/lock/daed-maintenance.lock",
-		installLock: "/var/lock/daed-install.lock", initScript: "/usr/libexec/daed/nailink-maintenance", now: time.Now,
+		installLock: "/var/lock/daed-install.lock", initScript: "/usr/libexec/daed/nailink-maintenance",
+		crontabFile: "/etc/crontabs/root", now: time.Now,
 		fetch: maintenanceDownload, run: maintenanceCommand}
 	m.graph = m.graphQL
 	return m
@@ -228,6 +230,8 @@ func (m *maintenanceManager) status() maintenanceStatus {
 	if readMaintenanceJSON(filepath.Join(m.stateDir, "geodata-latest.json"), &check) == nil && check.Checked > 0 && (check.Code != "" || dataTag.MatchString(check.Tag) && check.Version == check.Tag) {
 		s.GeodataCheck = &check
 	}
+	auto := m.loadGeodataAuto()
+	s.GeodataAuto = &auto
 	for _, name := range []string{"geoip.dat", "geosite.dat"} {
 		if _, err := os.Lstat(filepath.Join(m.configDir, name)); !os.IsNotExist(err) {
 			s.GeodataCustom = true
@@ -1047,6 +1051,10 @@ func maintenanceCLI(command, configDir, jobID string) {
 		json.NewEncoder(os.Stdout).Encode(result)
 	case "geodata_check":
 		json.NewEncoder(os.Stdout).Encode(manager.checkGeodataLatest(context.Background()))
+	case "geodata_auto_set":
+		json.NewEncoder(os.Stdout).Encode(manager.setGeodataAuto())
+	case "geodata_auto_run":
+		json.NewEncoder(os.Stdout).Encode(manager.runGeodataAuto(context.Background()))
 	case "status":
 		json.NewEncoder(os.Stdout).Encode(manager.status())
 	case "core_version_singbox", "core_version_mihomo", "core_update_singbox", "core_update_mihomo":

@@ -16,7 +16,8 @@ import {
   ScrollableDialogFooter,
   ScrollableDialogHeader,
 } from '~/components/ui/scrollable-dialog'
-import { useGeodataVersionCheck, useRouterMaintenance } from '~/hooks/useRouterMaintenance'
+import { Switch } from '~/components/ui/switch'
+import { useGeodataAuto, useGeodataVersionCheck, useRouterMaintenance } from '~/hooks/useRouterMaintenance'
 import {
   geodataCheckExpired,
   geodataVersionState,
@@ -186,9 +187,20 @@ export function RouterVersion() {
   )
 }
 
+function formatCheckedTime(unix: number) {
+  return new Intl.DateTimeFormat('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(unix * 1000))
+}
+
 export function RouterGeodata() {
   const { query, mutation, busy } = useRouterMaintenance()
   const versionCheck = useGeodataVersionCheck()
+  const autoMutation = useGeodataAuto()
+  const [autoDraft, setAutoDraft] = useState<{ enabled: boolean; intervalHours: number } | null>(null)
   const [open, setOpen] = useState(false)
   const descriptionId = useId()
   const data = query.data?.geodata
@@ -200,6 +212,17 @@ export function RouterGeodata() {
       : query.data
   const version = versionStatus?.geodata_check
   const versionState = geodataVersionState(versionStatus, versionCheck.isPending, query.isError || versionCheck.isError)
+  const auto = query.data?.geodata_auto
+  const autoEnabled = autoDraft?.enabled ?? auto?.enabled ?? false
+  const autoInterval = autoDraft?.intervalHours ?? auto?.interval_hours ?? 24
+  const autoDirty = !!auto && (autoEnabled !== auto.enabled || autoInterval !== auto.interval_hours)
+  const autoLastResult = !auto?.last_code
+    ? ''
+    : auto.last_code === 'updated'
+      ? '已更新到最新批次'
+      : auto.last_code === 'already_latest'
+        ? '已是最新，未重新加载'
+        : maintenanceMessages[auto.last_code] || '上次自动更新未完成'
   const versionLabels = {
     latest: '批次已是最新',
     available: '有可用更新',
@@ -359,6 +382,66 @@ export function RouterGeodata() {
               <dd className="mt-2 text-[13px] text-muted-foreground">识别网站分类，供路由和 DNS 使用。</dd>
             </div>
           </dl>
+          <div className="space-y-3 rounded-xl border bg-muted/15 p-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="font-semibold">自动更新</p>
+              <Switch
+                checked={autoEnabled}
+                onCheckedChange={(checked) => setAutoDraft({ enabled: checked, intervalHours: autoInterval })}
+                disabled={query.isPending || query.isError || !!query.data?.geodata_custom || autoMutation.isPending}
+                aria-label="自动更新规则库"
+              />
+            </div>
+            <p className="text-[13px] text-muted-foreground">
+              开启后，路由器会按下面的间隔自动检查并更新规则库，不用打开后台；手动点「更新」也随时可用。
+            </p>
+            {autoEnabled && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-muted-foreground">检查间隔</span>
+                {[24, 168].map((hours) => (
+                  <Button
+                    key={hours}
+                    size="sm"
+                    variant={autoInterval === hours ? 'default' : 'outline'}
+                    className="min-h-11"
+                    onClick={() => setAutoDraft({ enabled: autoEnabled, intervalHours: hours })}
+                  >
+                    {hours === 24 ? '每 24 小时' : '每 7 天'}
+                  </Button>
+                ))}
+              </div>
+            )}
+            {!!auto && !!(auto.last_check || auto.last_update || auto.last_code) && (
+              <p className="text-[11px] text-muted-foreground">
+                {auto.last_check ? `上次自动检查 ${formatCheckedTime(auto.last_check)}` : ''}
+                {auto.last_update ? ` · 上次自动更新 ${formatCheckedTime(auto.last_update)}` : ''}
+                {autoLastResult ? ` · ${autoLastResult}` : ''}
+              </p>
+            )}
+            {!!query.data?.geodata_custom && (
+              <p className="text-xs text-muted-foreground">当前使用自定义规则文件，自动更新不会覆盖它。</p>
+            )}
+            {autoMutation.isError && (
+              <p role="alert" className="text-xs text-destructive">
+                {autoMutation.error.message}
+              </p>
+            )}
+            {autoDirty && (
+              <Button
+                size="sm"
+                className="min-h-11"
+                disabled={autoMutation.isPending}
+                onClick={() =>
+                  autoMutation.mutate(
+                    { enabled: autoEnabled, intervalHours: autoInterval },
+                    { onSuccess: () => setAutoDraft(null) },
+                  )
+                }
+              >
+                {autoMutation.isPending ? '正在保存…' : '保存自动更新设置'}
+              </Button>
+            )}
+          </div>
           <p className="flex items-start gap-2 text-xs text-muted-foreground">
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             保留节点与分流策略。

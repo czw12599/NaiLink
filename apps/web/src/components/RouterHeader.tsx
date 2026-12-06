@@ -5,7 +5,6 @@ import { useTranslation } from 'react-i18next'
 import { useLocation } from 'react-router-dom'
 import { toast } from 'sonner'
 import { useGeneralQuery, useRunMutation } from '~/apis'
-import { CommunityLinks } from '~/components/CommunityLinks'
 import { RouterCore } from '~/components/RouterCore'
 import { RouterGeodata, RouterVersion } from '~/components/RouterMaintenance'
 import { ThemePicker } from '~/components/ThemePicker'
@@ -80,7 +79,6 @@ export function RouterHeader() {
             <Activity className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
             <h1 className="text-base font-semibold tracking-tight">{title}</h1>
           </div>
-          <CommunityLinks />
         </div>
         <div className="router-toolbar-actions">
           <div className="router-toolbar-tools" role="group" aria-label="维护设置">

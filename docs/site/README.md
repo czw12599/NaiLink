@@ -1,6 +1,6 @@
 # NaiLink 在线文档
 
-线上地址：<https://slobys.github.io/NaiLink/>
+线上地址：<https://czw12599.github.io/NaiLink/>
 
 参考 [GroupGuard](https://github.com/slobys/telegram-group-manager) 的使用文档组织方式，按安装、设置、管理、维护组织。独立静态站，没有新增第三方依赖，不打包进路由器插件。
 

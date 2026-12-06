@@ -21,7 +21,7 @@
 维护者通过 `core-updates-sources.json` 固定来源和原始摘要，用 `python3 openwrt/core-updates-build.py --engine sing-box --cpu x86_64 --work /tmp/nailink-core-build --output .build/reviewed-cores` 构建，mihomo / ARM64 同理。脚本核对最终归档与 `core-updates.json`，CI 验证真实协议和数据面后，独立发布 `nailink-cores-日期` 归档与对应源码；审核目录记录每个架构的摘要及适配器范围，版本须递增。无需为了发布内核而修改用户的群组、路由或插件版本。
 
 支持 OpenWrt、ImmortalWrt、iStoreOS 的现代 LuCI，提供 x86_64 / ARM64 及试验性 ARMv7 / MIPS32 / MIPSel32 的
-IPK 和 APK v3 安装包。当前正式版 [openwrt-v0.6.92](https://github.com/slobys/NaiLink/releases/tag/openwrt-v0.6.92) 同时提供 [x86_64 / ARM64 通用安装包](https://slobys.github.io/NaiLink/installation.html#portable)。
+IPK 和 APK v3 安装包。当前正式版 [openwrt-v0.6.92](https://github.com/czw12599/NaiLink/releases/tag/openwrt-v0.6.92) 同时提供 [x86_64 / ARM64 通用安装包](https://czw12599.github.io/NaiLink/installation.html#portable)。
 
 本项目从 0.6.14 起更名为 NaiLink（奶油互联），侧边栏显示 **NaiLink**。0.6.13 及更早版本显示 **Daed**。沿用原有包名、服务、路径和配置，可继续保留数据升级。
 
@@ -103,7 +103,7 @@ sing-box / mihomo 的连接接口返回完整明细。运行概况改为逐条�
 - 规则库区域改为紧凑工具条，保留批次和更新按钮，用途、来源及三内核加载说明按需展开；进度和失败提示始终显示。
 - 配置、DNS、路由卡片按内容高度排列，减轻选中边框，窄屏操作按钮自动换行；补齐图标按钮的无障碍名称，触控目标至少 44px。
 - GeoIP 用于 IP 地区/私有地址匹配，GeoSite 用于域名分类及 DNS 分流；仅引用的分类参与分流。dae 原生读取，sing-box、mihomo 使用同源数据转换后的规则，保持现有策略与参数。
-- 保留原有规则库成对校验、加载失败恢复、未应用配置保护；本次不迁移数据库或新增依赖。[用户说明](https://slobys.github.io/NaiLink/maintenance.html#geodata)。
+- 保留原有规则库成对校验、加载失败恢复、未应用配置保护；本次不迁移数据库或新增依赖。[用户说明](https://czw12599.github.io/NaiLink/maintenance.html#geodata)。
 
 ## 0.6.50 更新流程加固
 
@@ -118,7 +118,7 @@ sing-box / mihomo 的连接接口返回完整明细。运行概况改为逐条�
 - 下载中断时有限重试并尝试 IPv4，发布网站不可用时尝试固定版本的 GitHub 官方 API 文件入口；目标与校验和不变，不使用第三方镜像。
 - 大 IPK/APK 传输期限从 3 分钟延至 10 分钟；在线任务仍有总期限。新包、回退包下载与校验失败均在停服前退出。
 - 细分 DNS、TLS/证书、超时、连接中断、HTTP/限流、文件缺失与异常内容；只返回固定代码，不向页面暴露下载 URL 或签名参数。
-- 下载通过临时文件完成后替换，失败不覆盖已有目标文件。0.6.38 等旧更新器需先通过[备用脚本](https://slobys.github.io/NaiLink/troubleshooting.html#download)升级一次。
+- 下载通过临时文件完成后替换，失败不覆盖已有目标文件。0.6.38 等旧更新器需先通过[备用脚本](https://czw12599.github.io/NaiLink/troubleshooting.html#download)升级一次。
 
 ## 0.6.44 mihomo DNS 连接稳定性
 
@@ -459,7 +459,7 @@ CGI 网关内嵌面板，不再要求新窗口。管理服务未运行时，面�
 以 root 在路由器 SSH 中执行，打开中文管理菜单。
 
 ```sh
-nl=$(uclient-fetch -O- https://slobys.github.io/NaiLink/install.sh) && sh -c "${nl:?下载为空}" -- --menu
+nl=$(uclient-fetch -O- https://czw12599.github.io/NaiLink/install.sh) && sh -c "${nl:?下载为空}" -- --menu
 ```
 
 选择 **1 安装 / 更新** 后，脚本会自动查找最新公开版本（包含测试版）。菜单也提供卸载、环境检查和退出。安装后可直接运行 `nailink` 再次打开菜单，使用本机菜单卸载时可离线执行。

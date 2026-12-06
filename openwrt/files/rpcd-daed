@@ -5,7 +5,7 @@ set -e
 
 case "${1:-}" in
 list)
-	printf '%s\n' '{"status":{},"logs":{},"maintenance":{"check_geodata":""},"maintain":{"action":"","request_id":""},"action":{"action":""}}'
+	printf '%s\n' '{"status":{},"logs":{},"maintenance":{"check_geodata":""},"geodata_auto":{"enabled":"","interval_hours":""},"maintain":{"action":"","request_id":""},"action":{"action":""}}'
 	;;
 call)
 	case "${2:-}" in
@@ -26,6 +26,14 @@ call)
 		case "$action" in config_apply|config_stop|check|update|geodata|core_prepare_tproxy|core_prepare_tun|core_version_singbox|core_version_mihomo|core_update_singbox|core_update_mihomo|core_check_dae|core_check_singbox|core_check_mihomo|core_install_singbox|core_install_mihomo|core_install_extra|core_switch_dae|core_switch_singbox|core_switch_mihomo|core_check_singbox_tproxy|core_check_singbox_tun|core_check_mihomo_tproxy|core_check_mihomo_tun|core_switch_singbox_tproxy|core_switch_singbox_tun|core_switch_mihomo_tproxy|core_switch_mihomo_tun) /usr/libexec/daed/luci-proxy --maintenance "$action" --maintenance-job "$request_id" ;;
 		*) printf '%s\n' '{"success":false,"code":"invalid_action"}' ;; esac
 		;;
+	geodata_auto)
+		input=''; read -r input || :
+		json_load "${input:-{\}}" || exit 1
+		ga_enabled=''; json_get_var ga_enabled enabled || :
+		ga_interval=''; json_get_var ga_interval interval_hours || :
+		case "$ga_enabled" in 1|0) ;; *) printf '%s\n' '{"success":false,"code":"invalid_geodata_auto"}'; exit 0 ;; esac
+		case "$ga_interval" in 24|168) ;; *) printf '%s\n' '{"success":false,"code":"invalid_geodata_auto"}'; exit 0 ;; esac
+		NAILINK_GEODATA_AUTO_ENABLED="$ga_enabled" NAILINK_GEODATA_AUTO_INTERVAL="$ga_interval" /usr/libexec/daed/luci-proxy --maintenance geodata_auto_set ;;
 	logs)
 		json_init
 		logs=$(tail -c 32768 /var/log/daed/daed.log 2>/dev/null | tail -n 120 | \

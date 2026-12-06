@@ -125,32 +125,12 @@
   flex: 0 0 100%;
   min-width: 0;
 }
-.router-toolbar-actions button,
-.community-link {
+.router-toolbar-actions button {
   height: 36px;
   min-height: 36px;
   white-space: nowrap;
   border-radius: 8px;
   box-shadow: none;
-}
-.community-link {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--border);
-  background: var(--card);
-  font-size: 13px;
-  font-weight: 600;
-  padding-inline: 10px;
-  gap: 7px;
-}
-.community-link:hover {
-  border-color: color-mix(in oklab, var(--primary) 45%, var(--border));
-  background: var(--accent);
-}
-.community-link:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 3px;
 }
 .router-panel .group-member-card[data-member-kind='node'] {
   display: grid;
@@ -243,13 +223,9 @@
   }
 }
 @media (max-width: 640px), (pointer: coarse) {
-  .router-toolbar-actions button,
-  .community-link {
+  .router-toolbar-actions button {
     height: 44px;
     min-height: 44px;
-  }
-  .community-link {
-    min-width: 44px;
   }
   .router-panel .group-member-card[data-member-kind='node'] {
     grid-template-columns: 28px minmax(0, 1fr) 44px;
@@ -835,9 +811,6 @@
   .service-logo img {
     width: 20px;
     height: 20px;
-  }
-  .community-link > span {
-    display: none;
   }
 }
 @media (max-width: 329px) {

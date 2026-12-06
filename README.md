@@ -2,7 +2,7 @@
   <img src="docs/site/assets/nailink-logo.png" width="112" height="112" alt="NaiLink Logo" />
 </p>
 
-<h1 align="center">NaiLink · 奶油互联</h1>
+<h1 align="center">NaiLink 
 
 <p align="center">适用于 OpenWrt、ImmortalWrt、iStoreOS 的代理管理插件。</p>
 

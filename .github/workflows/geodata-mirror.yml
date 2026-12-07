@@ -1,0 +1,59 @@
+name: Mirror geodata release
+
+# Keep the rule data used by the maintenance worker mirrored in this
+# repository under the fixed `geodata-latest` release tag, so routers only
+# ever download from this repository. The assets are byte-identical copies
+# of the upstream Loyalsoldier/v2ray-rules-dat release.
+
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: geodata-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download latest upstream rule data and verify checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p geodata
+          cd geodata
+          for name in geoip.dat geosite.dat geoip.dat.sha256sum geosite.dat.sha256sum; do
+            gh release download --repo Loyalsoldier/v2ray-rules-dat --pattern "$name" --dir .
+          done
+          sha256sum -c geoip.dat.sha256sum
+          sha256sum -c geosite.dat.sha256sum
+          echo "UPSTREAM_TAG=$(gh release view --repo Loyalsoldier/v2ray-rules-dat --json tagName --jq .tagName)" >> "$GITHUB_ENV"
+
+      - name: Publish assets to the fixed geodata-latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="${{ github.repository }}"
+          if ! gh release view geodata-latest --repo "$repo" >/dev/null 2>&1; then
+            gh release create geodata-latest --repo "$repo" \
+              --title "Geodata mirror (auto)" \
+              --notes "Mirrored Loyalsoldier/v2ray-rules-dat rule data."
+          else
+            # Remove the previous assets first so no stale file can linger
+            # under the fixed tag.
+            for id in $(gh api "repos/$repo/releases/tags/geodata-latest" --jq '.assets[].id'); do
+              gh api --method DELETE "repos/$repo/releases/assets/$id"
+            done
+          fi
+          gh release upload geodata-latest --repo "$repo" \
+            geodata/geoip.dat geodata/geosite.dat \
+            geodata/geoip.dat.sha256sum geodata/geosite.dat.sha256sum
+          gh release edit geodata-latest --repo "$repo" \
+            --notes "Mirrored from Loyalsoldier/v2ray-rules-dat release $UPSTREAM_TAG. Assets are byte-identical to upstream; verify with the bundled .sha256sum files."

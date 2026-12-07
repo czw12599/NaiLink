@@ -1,0 +1,64 @@
+name: Publish reviewed cores
+
+# Build the reviewed independent core packages with the same job as the
+# OpenWrt workflow's `reviewed-core-updates`, then publish them to this
+# repository's fixed `nailink-cores-20261117` release, so the plugin core
+# updater and the universal package assembly only ever download from this
+# repository. The archives are the ones the build verifies against the
+# digests registered in openwrt/core-updates.json.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-cores
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        engine: [sing-box, mihomo]
+        cpu: [x86_64, arm64]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.0'
+          cache: false
+      - name: Rebuild reviewed independent core and verify catalog digest
+        run: python3 openwrt/core-updates-build.py --engine '${{ matrix.engine }}' --cpu '${{ matrix.cpu }}' --work /tmp/nailink-core-update --output .build/reviewed-cores
+      - uses: actions/upload-artifact@v7
+        with:
+          name: reviewed-core-${{ matrix.engine }}-${{ matrix.cpu }}
+          path: .build/reviewed-cores/*.tar.gz
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: reviewed-core-*
+          merge-multiple: true
+          path: .build/publish-cores
+      - name: Publish core archives to the fixed nailink-cores-20261117 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="${{ github.repository }}"
+          ls -l .build/publish-cores
+          for f in nailink-sing-box-1.14.4-nailink.1-x86_64.tar.gz nailink-sing-box-1.14.4-nailink.1-arm64.tar.gz nailink-mihomo-1.19.34-nailink.1-x86_64.tar.gz nailink-mihomo-1.19.34-nailink.1-arm64.tar.gz; do
+            test -s ".build/publish-cores/$f"
+          done
+          if ! gh release view nailink-cores-20261117 --repo "$repo" >/dev/null 2>&1; then
+            gh release create nailink-cores-20261117 --repo "$repo" \
+              --title "NaiLink reviewed cores 20261117" \
+              --notes "自建的已审核心包（sing-box 1.14.4-nailink.1、mihomo 1.19.34-nailink.1；x86_64 / arm64），由本仓库 core-updates-build.py 构建，sha256 与 openwrt/core-updates.json 登记一致。供插件内核更新与通用包组装从本仓库下载。"
+          fi
+          gh release upload nailink-cores-20261117 --repo "$repo" --clobber .build/publish-cores/*.tar.gz

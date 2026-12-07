@@ -169,24 +169,28 @@ download_https_once() {
 	return 1
 }
 
-# Optional mirror for GitHub-owned downloads (NAILINK_MIRROR, e.g.
-# https://gh-proxy.com): try the mirror first, then the direct route.
-# Both attempts share one deadline, and release checksums still verify
-# every downloaded file, so a bad mirror cannot slip in wrong bytes.
+# Optional mirrors for GitHub-owned downloads (NAILINK_MIRROR may hold
+# several space-separated mirror prefixes, tried in order, e.g.
+# "https://ghfast.top https://gh-proxy.com"): try each mirror first,
+# then the direct route. All attempts share one deadline, and release
+# checksums still verify every downloaded file, so a bad mirror cannot
+# slip in wrong bytes.
 download_https() {
-  dh_output=$1; dh_url=$2; dh_timeout=$3; dh_accept=${4:-}
-    dh_deadline=${5:-$(($(download_clock) + dh_timeout))}
-      case "$dh_url" in
-        https://github.com/*|https://api.github.com/*|https://raw.githubusercontent.com/*)
-            if [ -n "${NAILINK_MIRROR:-}" ] && \
-                  download_https_once "$dh_output" "${NAILINK_MIRROR%/}/$dh_url" "$dh_timeout" "$dh_accept" "$dh_deadline"; then
-                        return 0
-                            fi ;;
-                              esac
-                                download_https_once "$dh_output" "$dh_url" "$dh_timeout" "$dh_accept" "$dh_deadline"
-                                }
-                                
-                                # Alternate GitHub-owned asset route; keep the exact release, checksums and
+	dh_output=$1; dh_url=$2; dh_timeout=$3; dh_accept=${4:-}
+	dh_deadline=${5:-$(($(download_clock) + dh_timeout))}
+	case "$dh_url" in
+	https://github.com/*|https://api.github.com/*|https://raw.githubusercontent.com/*)
+		for dh_mirror in ${NAILINK_MIRROR:-}; do
+			if download_https_once "$dh_output" "${dh_mirror%/}/$dh_url" "$dh_timeout" "$dh_accept" "$dh_deadline"; then
+				return 0
+			fi
+		done
+		;;
+	esac
+	download_https_once "$dh_output" "$dh_url" "$dh_timeout" "$dh_accept" "$dh_deadline"
+}
+
+# Alternate GitHub-owned asset route; keep the exact release, checksums and
 # certificate verification. Cache only private metadata for this transaction.
 download_api_asset() {
 	command -v jsonfilter >/dev/null 2>&1 || return 1

@@ -434,10 +434,10 @@ func geodataFixture(t *testing.T, m *maintenanceManager) map[string][]byte {
 	t.Helper()
 	ip, _ := proto.Marshal(&geodata.GeoIPList{Entry: []*geodata.GeoIP{{CountryCode: "CN", Cidr: []*geodata.CIDR{{Ip: []byte{192, 0, 2, 0}, Prefix: 24}}}}})
 	site, _ := proto.Marshal(&geodata.GeoSiteList{Entry: []*geodata.GeoSite{{CountryCode: "CN", Domain: []*geodata.Domain{{Type: geodata.Domain_RootDomain, Value: "example.invalid"}}}}})
-	meta := map[string]any{"tag_name": "20261025", "assets": []map[string]string{{"name": "geoip.dat"}, {"name": "geosite.dat"}, {"name": "geoip.dat.sha256sum"}, {"name": "geosite.dat.sha256sum"}}}
+	meta := map[string]any{"tag_name": "geodata-latest", "assets": []map[string]string{{"name": "geoip.dat"}, {"name": "geosite.dat"}, {"name": "geoip.dat.sha256sum"}, {"name": "geosite.dat.sha256sum"}}}
 	data, _ := json.Marshal(meta)
-	files := map[string][]byte{"https://api.github.com/repos/Loyalsoldier/v2ray-rules-dat/releases/latest": data}
-	base := "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/20261025/"
+	files := map[string][]byte{"https://api.github.com/repos/czw12599/NaiLink/releases/tags/geodata-latest": data}
+	base := "https://github.com/czw12599/NaiLink/releases/download/geodata-latest/"
 	for name, content := range map[string][]byte{"geoip.dat": ip, "geosite.dat": site} {
 		hash := sha256.Sum256(content)
 		files[base+name] = content
@@ -455,7 +455,7 @@ func TestGeodataMetadataCheckIsBoundedCachedAndDoesNotUpdateRules(t *testing.T) 
 	requests := 0
 	m.fetch = func(ctx context.Context, address, dest string, limit int64) error {
 		requests++
-		if address != "https://api.github.com/repos/Loyalsoldier/v2ray-rules-dat/releases/latest" {
+		if address != "https://api.github.com/repos/czw12599/NaiLink/releases/tags/geodata-latest" {
 			t.Fatalf("unexpected data download: %s", address)
 		}
 		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 13*time.Second {
@@ -482,7 +482,7 @@ func TestGeodataMetadataCheckIsBoundedCachedAndDoesNotUpdateRules(t *testing.T) 
 	}
 	defer install.Close()
 	first := m.checkGeodataLatest(context.Background())
-	if !first.Success || first.GeodataCheck == nil || first.GeodataCheck.Tag != "20261025" || first.GeodataCheck.Code != "" {
+	if !first.Success || first.GeodataCheck == nil || first.GeodataCheck.Tag != "geodata-latest" || first.GeodataCheck.Code != "" {
 		t.Fatalf("unexpected metadata: %+v", first)
 	}
 	second := m.checkGeodataLatest(context.Background())
@@ -508,12 +508,12 @@ func TestGeodataMetadataCheckIsBoundedCachedAndDoesNotUpdateRules(t *testing.T) 
 	}
 	now = now.Add(4 * time.Second)
 	m.fetch = fixtureFetch(files)
-	if recovered := m.checkGeodataLatest(context.Background()); recovered.GeodataCheck.Code != "" || recovered.GeodataCheck.Tag != "20261025" {
+	if recovered := m.checkGeodataLatest(context.Background()); recovered.GeodataCheck.Code != "" || recovered.GeodataCheck.Tag != "geodata-latest" {
 		t.Fatal("metadata retry did not recover")
 	}
 	// Clock corrections invalidate cache instead of suppressing checks indefinitely.
 	now = now.Add(-time.Hour)
-	files["https://api.github.com/repos/Loyalsoldier/v2ray-rules-dat/releases/latest"] = []byte(`{"tag_name":"20261026","assets":[]}`)
+	files["https://api.github.com/repos/czw12599/NaiLink/releases/tags/geodata-latest"] = []byte(`{"tag_name":"geodata-latest","assets":[]}`)
 	if invalid := m.checkGeodataLatest(context.Background()); invalid.GeodataCheck.Code != "invalid_release" || invalid.GeodataCheck.Tag != "" {
 		t.Fatal("invalid metadata accepted")
 	}
@@ -545,7 +545,7 @@ func TestGeodataMetadataRejectsEveryMissingRequiredAsset(t *testing.T) {
 		t.Run(missing, func(t *testing.T) {
 			m := maintenanceFixture(t)
 			files := geodataFixture(t, m)
-			address := "https://api.github.com/repos/Loyalsoldier/v2ray-rules-dat/releases/latest"
+			address := "https://api.github.com/repos/czw12599/NaiLink/releases/tags/geodata-latest"
 			var release githubRelease
 			json.Unmarshal(files[address], &release)
 			kept := release.Assets[:0]
@@ -576,7 +576,7 @@ func TestMaintenanceGeodataAtomicActivationAndFailurePaths(t *testing.T) {
 				os.WriteFile(filepath.Join(old, name), []byte("old-"+name), 0600)
 			}
 			os.Symlink("data-1", filepath.Join(directory, "current"))
-			base := "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/20261025/"
+			base := "https://github.com/czw12599/NaiLink/releases/download/geodata-latest/"
 			if mode == "download_failed" {
 				delete(files, base+"geosite.dat")
 			}
@@ -704,31 +704,35 @@ func TestMaintenanceCheckUsesOfficialFeedWhenAPILimited(t *testing.T) {
 	}
 }
 
-func TestGeodataCheckUsesOfficialRedirectWhenAPILimited(t *testing.T) {
+func TestGeodataCheckUsesWebsiteWhenAPILimited(t *testing.T) {
 	original := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = original })
-	for _, target := range []string{geodataReleases + "/tag/20261025", "https://github.com/elsewhere/v2ray-rules-dat/releases/tag/20261025"} {
+	for _, page := range []struct {
+		status int
+		code   string
+	}{
+		{http.StatusOK, ""},
+		{http.StatusNotFound, "invalid_release"},
+	} {
 		m := maintenanceFixture(t)
 		http.DefaultTransport = maintenanceTransport(func(r *http.Request) (*http.Response, error) {
 			switch r.URL.String() {
-			case "https://api.github.com/repos/Loyalsoldier/v2ray-rules-dat/releases/latest":
+			case "https://api.github.com/repos/czw12599/NaiLink/releases/tags/geodata-latest":
 				return downloadResponse(r, http.StatusTooManyRequests, "API limit"), nil
-			case geodataReleases + "/latest":
-				response := downloadResponse(r, http.StatusFound, "")
-				response.Header.Set("Location", target)
-				return response, nil
+			case geodataReleases + "/tag/" + geodataTag:
+				return downloadResponse(r, page.status, ""), nil
 			default:
-				t.Fatalf("followed redirect or downloaded data during check: %s", r.URL)
+				t.Fatalf("downloaded data during check: %s", r.URL)
 				return nil, errors.New("unexpected request")
 			}
 		})
 		check := m.checkGeodataLatest(context.Background()).GeodataCheck
-		if target == geodataReleases+"/tag/20261025" {
-			if check.Tag != "20261025" || check.Code != "" {
-				t.Fatalf("fallback did not discover rules: %+v", check)
+		if page.code == "" {
+			if check.Tag != geodataTag || check.Code != "" {
+				t.Fatalf("fallback did not confirm mirrored release: %+v", check)
 			}
-		} else if check.Tag != "" || check.Code != "invalid_release" {
-			t.Fatalf("accepted unrelated release redirect: %+v", check)
+		} else if check.Tag != "" || check.Code != page.code {
+			t.Fatalf("missing mirrored release accepted: %+v", check)
 		}
 	}
 }
@@ -1082,6 +1086,212 @@ func TestGeodataAutoRejectsInvalidSettings(t *testing.T) {
 	if status := m.setGeodataAuto(); status.Code != "invalid_geodata_auto" {
 		t.Fatalf("expected invalid_geodata_auto, got %+v", status)
 	}
+}
+
+// Builds a valid geodata pair whose bytes differ from the fixture pair, so
+// it can act as stale active content (or stale remote content) in tests.
+func geodataVariantContent(t *testing.T) (ip, site []byte) {
+	t.Helper()
+	ip, err := proto.Marshal(&geodata.GeoIPList{Entry: []*geodata.GeoIP{{CountryCode: "CN", Cidr: []*geodata.CIDR{{Ip: []byte{203, 0, 113, 0}, Prefix: 24}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	site, err = proto.Marshal(&geodata.GeoSiteList{Entry: []*geodata.GeoSite{{CountryCode: "CN", Domain: []*geodata.Domain{{Type: geodata.Domain_RootDomain, Value: "stale.invalid"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ip, site
+}
+
+// Installs a managed active batch (data-1) holding the given pair, complete
+// with staged checksum files and a version record under the pinned tag,
+// exactly as a previous successful update would have left it.
+func installActiveGeodataPair(t *testing.T, m *maintenanceManager, ip, site []byte) string {
+	t.Helper()
+	directory := filepath.Join(m.configDir, "geodata")
+	batch := filepath.Join(directory, "data-1")
+	if err := os.MkdirAll(batch, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string][]byte{"geoip.dat": ip, "geosite.dat": site} {
+		if err := os.WriteFile(filepath.Join(batch, name), content, 0600); err != nil {
+			t.Fatal(err)
+		}
+		hash := sha256.Sum256(content)
+		if err := os.WriteFile(filepath.Join(batch, name+".sha256sum"), []byte(hex.EncodeToString(hash[:])+"  "+name+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writeMaintenanceJSON(filepath.Join(batch, "version.json"), releaseInfo{geodataTag, geodataTag, m.now().Unix()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("data-1", filepath.Join(directory, "current")); err != nil {
+		t.Fatal(err)
+	}
+	return directory
+}
+
+// Answers the health probe and performs activations the way the control
+// plane does: switch the pointer, then record an applied receipt.
+func geodataActivationGraph(directory string, activated *bool) func(context.Context, string, any) error {
+	return func(_ context.Context, query string, out any) error {
+		if strings.HasPrefix(query, "query") {
+			return json.Unmarshal([]byte(`{}`), out)
+		}
+		if !strings.Contains(query, "activateGeodata(") {
+			return errors.New("unexpected mutation")
+		}
+		target := strings.Split(strings.Split(query, `target:"`)[1], `"`)[0]
+		if err := switchGeodata(directory, target); err != nil {
+			return err
+		}
+		*activated = true
+		return writeMaintenanceJSON(filepath.Join(directory, "activation.json"), maintenanceGeodataReceipt{target, "data-1", "applied"})
+	}
+}
+
+func TestGeodataUpdateSameTagSameContentIsAlreadyLatest(t *testing.T) {
+	m := maintenanceFixture(t)
+	files := geodataFixture(t, m)
+	base := "https://github.com/czw12599/NaiLink/releases/download/geodata-latest/"
+	directory := installActiveGeodataPair(t, m, files[base+"geoip.dat"], files[base+"geosite.dat"])
+	activated := false
+	m.graph = geodataActivationGraph(directory, &activated)
+	var fetched []string
+	inner := m.fetch
+	m.fetch = func(ctx context.Context, address, dest string, limit int64) error {
+		fetched = append(fetched, address)
+		return inner(ctx, address, dest, limit)
+	}
+	result := runFixtureJob(t, m, "geodata")
+	if result.Job.State != "success" || result.Job.Code != "already_latest" {
+		t.Fatalf("same content under the pinned tag not recognised as latest: %+v", result.Job)
+	}
+	if activated {
+		t.Fatal("already-latest pair was re-activated")
+	}
+	if current, _ := os.Readlink(filepath.Join(directory, "current")); current != "data-1" {
+		t.Fatalf("active batch changed: %s", current)
+	}
+	for _, address := range fetched {
+		if address == base+"geoip.dat" || address == base+"geosite.dat" {
+			t.Fatalf("rule data downloaded despite matching checksums: %s", address)
+		}
+	}
+}
+
+func TestGeodataUpdateSameTagChangedContentDownloadsAndActivates(t *testing.T) {
+	m := maintenanceFixture(t)
+	files := geodataFixture(t, m)
+	base := "https://github.com/czw12599/NaiLink/releases/download/geodata-latest/"
+	oldIP, oldSite := geodataVariantContent(t)
+	directory := installActiveGeodataPair(t, m, oldIP, oldSite)
+	activated := false
+	m.graph = geodataActivationGraph(directory, &activated)
+	result := runFixtureJob(t, m, "geodata")
+	if result.Job.State != "success" || result.Job.Code == "already_latest" {
+		t.Fatalf("replaced content under the pinned tag not detected: %+v", result.Job)
+	}
+	if !activated {
+		t.Fatal("changed pair was not activated")
+	}
+	current, _ := os.Readlink(filepath.Join(directory, "current"))
+	if current == "" || current == "data-1" {
+		t.Fatalf("active batch did not move: %s", current)
+	}
+	for name, want := range map[string][]byte{"geoip.dat": files[base+"geoip.dat"], "geosite.dat": files[base+"geosite.dat"]} {
+		got, err := os.ReadFile(filepath.Join(directory, "current", name))
+		if err != nil || string(got) != string(want) {
+			t.Fatalf("active %s is not the re-published content", name)
+		}
+	}
+}
+
+func TestGeodataCheckReportsSameTagContentChange(t *testing.T) {
+	m := maintenanceFixture(t)
+	files := geodataFixture(t, m)
+	base := "https://github.com/czw12599/NaiLink/releases/download/geodata-latest/"
+	ipHash := sha256.Sum256(files[base+"geoip.dat"])
+	siteHash := sha256.Sum256(files[base+"geosite.dat"])
+	meta := map[string]any{"tag_name": "geodata-latest", "assets": []map[string]string{
+		{"name": "geoip.dat", "digest": "sha256:" + hex.EncodeToString(ipHash[:])},
+		{"name": "geosite.dat", "digest": "sha256:" + hex.EncodeToString(siteHash[:])},
+		{"name": "geoip.dat.sha256sum"}, {"name": "geosite.dat.sha256sum"}}}
+	data, _ := json.Marshal(meta)
+	files["https://api.github.com/repos/czw12599/NaiLink/releases/tags/geodata-latest"] = data
+	directory := installActiveGeodataPair(t, m, files[base+"geoip.dat"], files[base+"geosite.dat"])
+	check := m.checkGeodataLatest(context.Background()).GeodataCheck
+	if check == nil || check.Code != "" || check.Tag != geodataTag || check.Changed == nil || *check.Changed {
+		t.Fatalf("matching content not reported as unchanged: %+v", check)
+	}
+	// The mirror replaces the data under the same tag; only the bytes move.
+	oldIP, oldSite := geodataVariantContent(t)
+	for name, content := range map[string][]byte{"geoip.dat": oldIP, "geosite.dat": oldSite} {
+		if err := os.WriteFile(filepath.Join(directory, "current", name), content, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(filepath.Join(m.stateDir, "geodata-latest.json")); err != nil {
+		t.Fatal(err)
+	}
+	check = m.checkGeodataLatest(context.Background()).GeodataCheck
+	if check == nil || check.Code != "" || check.Tag != geodataTag || check.Changed == nil || !*check.Changed {
+		t.Fatalf("replaced content not reported as changed: %+v", check)
+	}
+}
+
+func TestGeodataAutoRunSameTagContentOutcomes(t *testing.T) {
+	base := "https://github.com/czw12599/NaiLink/releases/download/geodata-latest/"
+	setup := func(t *testing.T, activeIP, activeSite []byte) (*maintenanceManager, string, *bool) {
+		m := maintenanceFixture(t)
+		m.crontabFile = filepath.Join(t.TempDir(), "root")
+		geodataFixture(t, m)
+		directory := installActiveGeodataPair(t, m, activeIP, activeSite)
+		activated := false
+		m.graph = geodataActivationGraph(directory, &activated)
+		if err := m.saveGeodataAuto(geodataAutoSettings{Enabled: true, IntervalHours: 24}); err != nil {
+			t.Fatal(err)
+		}
+		return m, directory, &activated
+	}
+	t.Run("changed content updates", func(t *testing.T) {
+		oldIP, oldSite := geodataVariantContent(t)
+		m, directory, activated := setup(t, oldIP, oldSite)
+		m.runGeodataAuto(context.Background())
+		settings := m.loadGeodataAuto()
+		if settings.LastCode != "updated" || settings.LastUpdate != m.now().Unix() {
+			t.Fatalf("auto run did not record the update: %+v", settings)
+		}
+		if !*activated {
+			t.Fatal("auto run did not activate the re-published pair")
+		}
+		current, _ := os.Readlink(filepath.Join(directory, "current"))
+		if current == "" || current == "data-1" {
+			t.Fatalf("active batch did not move: %s", current)
+		}
+	})
+	t.Run("same content stays latest", func(t *testing.T) {
+		m := maintenanceFixture(t)
+		m.crontabFile = filepath.Join(t.TempDir(), "root")
+		files := geodataFixture(t, m)
+		directory := installActiveGeodataPair(t, m, files[base+"geoip.dat"], files[base+"geosite.dat"])
+		activated := false
+		m.graph = geodataActivationGraph(directory, &activated)
+		if err := m.saveGeodataAuto(geodataAutoSettings{Enabled: true, IntervalHours: 24}); err != nil {
+			t.Fatal(err)
+		}
+		m.runGeodataAuto(context.Background())
+		settings := m.loadGeodataAuto()
+		if settings.LastCode != "already_latest" || settings.LastUpdate != 0 {
+			t.Fatalf("auto run did not record already_latest: %+v", settings)
+		}
+		if activated {
+			t.Fatal("auto run re-activated an unchanged pair")
+		}
+		if current, _ := os.Readlink(filepath.Join(directory, "current")); current != "data-1" {
+			t.Fatalf("active batch changed: %s", current)
+		}
+	})
 }
 
 func TestGeodataAutoRunSkipsWhenDisabledOrNotDue(t *testing.T) {

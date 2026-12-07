@@ -61,6 +61,11 @@ type geodataReleaseCheck struct {
 	Tag     string `json:"tag,omitempty"`
 	Checked int64  `json:"checked"`
 	Code    string `json:"code,omitempty"`
+	// Changed is set only when the release metadata published asset digests
+	// and the active pair could be compared against them: true means the
+	// mirrored content differs from the active pair under the same pinned
+	// tag, false means the pair is provably current. Nil means unknown.
+	Changed *bool `json:"changed,omitempty"`
 }
 type maintenanceGeodataReceipt struct {
 	Target   string `json:"target"`
@@ -454,7 +459,8 @@ type githubRelease struct {
 	Tag    string `json:"tag_name"`
 	Draft  bool   `json:"draft"`
 	Assets []struct {
-		Name string `json:"name"`
+		Name   string `json:"name"`
+		Digest string `json:"digest"`
 	} `json:"assets"`
 }
 
@@ -745,7 +751,7 @@ func maintenanceDownloadAllowed(u *url.URL) bool {
 	}
 	switch u.Hostname() {
 	case "raw.githubusercontent.com":
-		return u.Path == "/slobys/NaiLink/main/openwrt/core-updates.json" && u.RawQuery == "" && u.Fragment == ""
+		return u.Path == "/czw12599/NaiLink/main/openwrt/core-updates.json" && u.RawQuery == "" && u.Fragment == ""
 	case "github.com", "api.github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com":
 		return true
 	}
@@ -797,7 +803,7 @@ func maintenanceDownload(ctx context.Context, address, destination string, limit
 		return err
 	}
 	repository := parts[0] + "/" + parts[1]
-	if repository != "czw12599/NaiLink" && repository != "slobys/NaiLink" && repository != "Loyalsoldier/v2ray-rules-dat" {
+	if repository != "czw12599/NaiLink" {
 		return err
 	}
 	if !dataTag.MatchString(parts[4]) || !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,199}$`).MatchString(parts[5]) {

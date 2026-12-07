@@ -160,12 +160,20 @@ func (m *maintenanceManager) checkGeodataLatest(parent context.Context) maintena
 		}
 	}
 	check = geodataReleaseCheck{Checked: m.now().Unix()}
-	tag, err := m.geodataReleaseTag(ctx)
+	tag, digests, err := m.geodataReleaseState(ctx)
 	check.Checked = m.now().Unix()
 	if err != nil {
 		check.Code = maintenanceCode(err)
 	} else {
 		check.Version, check.Tag = tag, tag
+		// The tag is pinned, so it cannot prove freshness on its own. When
+		// the metadata carries asset digests, compare them with the active
+		// pair so a mirror re-publish under the same tag is still detected.
+		if digests != nil {
+			if changed, known := m.geodataContentChanged(digests); known {
+				check.Changed = &changed
+			}
+		}
 	}
 	if writeMaintenanceJSON(cache, check) != nil {
 		check = geodataReleaseCheck{Checked: m.now().Unix(), Code: "state_failed"}
@@ -173,27 +181,92 @@ func (m *maintenanceManager) checkGeodataLatest(parent context.Context) maintena
 	return respond(&check)
 }
 
-const geodataReleases = "https://github.com/Loyalsoldier/v2ray-rules-dat/releases"
+// Rule data is mirrored into this repository under a fixed release tag, so
+// routers only ever talk to the project's own repository.
+const geodataReleases = "https://github.com/czw12599/NaiLink/releases"
+const geodataTag = "geodata-latest"
+const geodataReleaseAPI = "https://api.github.com/repos/czw12599/NaiLink/releases/tags/" + geodataTag
 
 func (m *maintenanceManager) geodataReleaseTag(ctx context.Context) (string, error) {
-	var release githubRelease
-	err := m.getJSON(ctx, "https://api.github.com/repos/Loyalsoldier/v2ray-rules-dat/releases/latest", &release)
-	if err == nil {
-		return release.Tag, validateGeodataRelease(release)
-	}
-	if !releaseWebsiteFallback(ctx, err) {
-		return "", err
-	}
-	return latestGeodataWebsiteTag(ctx)
+	tag, _, err := m.geodataReleaseState(ctx)
+	return tag, err
 }
 
-func latestGeodataWebsiteTag(ctx context.Context) (string, error) {
+// Resolves the pinned release and, when the API metadata carries them, the
+// published asset digests. The website fallback confirms only the tag, so
+// its digests are nil and content freshness stays unknown on that path.
+func (m *maintenanceManager) geodataReleaseState(ctx context.Context) (string, map[string]string, error) {
+	var release githubRelease
+	err := m.getJSON(ctx, geodataReleaseAPI, &release)
+	if err == nil {
+		if release.Tag != geodataTag {
+			return "", nil, errors.New("invalid_release")
+		}
+		if err = validateGeodataRelease(release); err != nil {
+			return "", nil, err
+		}
+		return release.Tag, geodataReleaseDigests(release), nil
+	}
+	if !releaseWebsiteFallback(ctx, err) {
+		return "", nil, err
+	}
+	tag, err := fixedGeodataWebsiteTag(ctx)
+	return tag, nil, err
+}
+
+// Asset digests published in the release metadata (sha256:<hex>), keyed by
+// asset name. Assets without a usable digest are absent; nil means the
+// metadata carried no usable digest at all.
+func geodataReleaseDigests(release githubRelease) map[string]string {
+	var digests map[string]string
+	for _, asset := range release.Assets {
+		digest, ok := strings.CutPrefix(asset.Digest, "sha256:")
+		if !ok || len(digest) != 64 {
+			continue
+		}
+		if _, err := hex.DecodeString(digest); err != nil {
+			continue
+		}
+		if digests == nil {
+			digests = map[string]string{}
+		}
+		digests[asset.Name] = strings.ToLower(digest)
+	}
+	return digests
+}
+
+// Reports whether the active pair differs from the digests published in the
+// release metadata. The second result is false when there is no managed
+// active pair under the pinned tag or a digest is missing, leaving the
+// outcome unknown rather than guessed.
+func (m *maintenanceManager) geodataContentChanged(digests map[string]string) (bool, bool) {
+	directory := filepath.Join(m.configDir, "geodata")
+	var currentVersion releaseInfo
+	if readMaintenanceJSON(filepath.Join(directory, "current", "version.json"), &currentVersion) != nil || currentVersion.Tag != geodataTag {
+		return false, false
+	}
+	for _, name := range []string{"geoip.dat", "geosite.dat"} {
+		digest, ok := digests[name]
+		if !ok {
+			return false, false
+		}
+		if verifyChecksum(filepath.Join(directory, "current", name), digest) != nil {
+			return true, true
+		}
+	}
+	return false, true
+}
+
+// The API and the website do not share reachability on every router network.
+// The tag is pinned, so the fallback only confirms that the mirrored release
+// page exists instead of discovering a moving "latest" tag.
+func fixedGeodataWebsiteTag(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	client := maintenanceHTTPClient(false)
 	defer client.CloseIdleConnections()
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, geodataReleases+"/latest", nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, geodataReleases+"/tag/"+geodataTag, nil)
 	if err != nil {
 		return "", err
 	}
@@ -204,21 +277,15 @@ func latestGeodataWebsiteTag(ctx context.Context) (string, error) {
 	}
 	defer response.Body.Close()
 	switch response.StatusCode {
-	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+	case http.StatusOK:
+		return geodataTag, nil
 	case http.StatusForbidden, http.StatusTooManyRequests:
 		return "", errors.New("download_rate_limited")
+	case http.StatusNotFound:
+		return "", errors.New("invalid_release")
 	default:
 		return "", errors.New("download_http")
 	}
-	location, err := response.Location()
-	if err != nil {
-		return "", errors.New("invalid_release")
-	}
-	tag, ok := strings.CutPrefix(location.String(), geodataReleases+"/tag/")
-	if !ok || !dataTag.MatchString(tag) {
-		return "", errors.New("invalid_release")
-	}
-	return tag, nil
 }
 
 func validateGeodataRelease(release githubRelease) error {
@@ -235,6 +302,26 @@ func validateGeodataRelease(release githubRelease) error {
 		}
 	}
 	return nil
+}
+
+// Fetches the published checksum files — the same ones the download path
+// verifies against — and reports whether the active pair matches them all.
+func (m *maintenanceManager) geodataRemoteMatches(ctx context.Context, directory string) (bool, error) {
+	base := geodataReleases + "/download/" + geodataTag + "/"
+	for _, name := range []string{"geoip.dat", "geosite.dat"} {
+		sums, err := m.releaseData(ctx, base+name+".sha256sum", 4096)
+		if err != nil {
+			return false, err
+		}
+		digest, err := checksumFor(sums, name)
+		if err != nil {
+			return false, err
+		}
+		if verifyChecksum(filepath.Join(directory, "current", name), digest) != nil {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func (m *maintenanceManager) updateGeodata(ctx context.Context, job *maintenanceJob) error {
@@ -274,18 +361,19 @@ func (m *maintenanceManager) updateGeodata(ctx context.Context, job *maintenance
 	if err != nil {
 		return err
 	}
+	// The tag is pinned, so it cannot prove freshness on its own: the mirror
+	// may have replaced the data under the same tag, while the checksum
+	// files staged beside the active pair always match that pair by
+	// construction. Only the published checksums can prove the active pair
+	// is still current; any mismatch (or a missing active file) falls
+	// through to the full download below.
 	var currentVersion releaseInfo
 	if readMaintenanceJSON(filepath.Join(directory, "current", "version.json"), &currentVersion) == nil && currentVersion.Tag == tag {
-		valid := true
-		for _, name := range []string{"geoip.dat", "geosite.dat"} {
-			sums, err := os.ReadFile(filepath.Join(directory, "current", name+".sha256sum"))
-			digest, e := checksumFor(sums, name)
-			if err != nil || e != nil || verifyChecksum(filepath.Join(directory, "current", name), digest) != nil {
-				valid = false
-				break
-			}
+		latest, err := m.geodataRemoteMatches(ctx, directory)
+		if err != nil {
+			return err
 		}
-		if valid {
+		if latest {
 			job.Target = tag
 			job.Code = "already_latest"
 			return nil
@@ -301,7 +389,7 @@ func (m *maintenanceManager) updateGeodata(ctx context.Context, job *maintenance
 			os.RemoveAll(stage)
 		}
 	}()
-	base := geodataReleases + "/download/" + tag + "/"
+	base := geodataReleases + "/download/" + geodataTag + "/"
 	if err = m.save(job, "downloading"); err != nil {
 		return errors.New("state_failed")
 	}
@@ -545,12 +633,10 @@ func (m *maintenanceManager) runGeodataAuto(parent context.Context) maintenanceS
 		_ = m.saveGeodataAuto(settings)
 		return m.status()
 	}
-	current := ""
-	var currentVersion releaseInfo
-	if readMaintenanceJSON(filepath.Join(m.configDir, "geodata", "current", "version.json"), &currentVersion) == nil {
-		current = currentVersion.Tag
-	}
-	if current == latest {
+	// Tag equality cannot prove freshness under the pinned tag. Only a
+	// digest-proven match may skip the update job; otherwise updateGeodata
+	// compares the published checksums itself and decides already_latest.
+	if checked.GeodataCheck != nil && checked.GeodataCheck.Changed != nil && !*checked.GeodataCheck.Changed {
 		settings.LastCode = "already_latest"
 		_ = m.saveGeodataAuto(settings)
 		return m.status()

@@ -136,7 +136,7 @@ func TestCorePinnedArchiveInstall(t *testing.T) {
 	m := maintenanceFixture(t)
 	m.coreBinary = filepath.Join(t.TempDir(), "core", "sing-box")
 	m.fetch = func(_ context.Context, address, dest string, _ int64) error {
-		if address != "https://github.com/slobys/NaiLink/releases/download/"+routercore.SingBoxRelease+"/"+routercore.Releases["amd64"].Archive {
+		if address != "https://github.com/czw12599/NaiLink/releases/download/"+routercore.SingBoxRelease+"/"+routercore.Releases["amd64"].Archive {
 			t.Fatal("unexpected core origin", address)
 		}
 		in, err := os.Open(archive)
@@ -283,7 +283,7 @@ func TestMihomoArchiveAndFailurePreserveExisting(t *testing.T) {
 	db := filepath.Join(m.configDir, "wing.db")
 	os.WriteFile(db, []byte("all user nodes and configuration"), 0600)
 	m.fetch = func(_ context.Context, address, dest string, _ int64) error {
-		if address != "https://github.com/slobys/NaiLink/releases/download/"+routercore.ReviewedMihomoRelease+"/"+routercore.ReviewedMihomoReleases["amd64"].Archive {
+		if address != "https://github.com/czw12599/NaiLink/releases/download/"+routercore.ReviewedMihomoRelease+"/"+routercore.ReviewedMihomoReleases["amd64"].Archive {
 			t.Fatal("unexpected origin", address)
 		}
 		data, e := os.ReadFile(archive)

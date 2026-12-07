@@ -13,7 +13,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parent
-RELEASE = "https://github.com/czw12599/NaiLink/releases/download"
+RELEASE = "https://github.com/slobys/NaiLink/releases/download"
 CPUS = {"x86_64", "arm64"}
 MANIFEST_HEADER = "# daed-openwrt-manifest-v1"
 README = """NaiLink 通用安装包

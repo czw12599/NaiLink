@@ -7,7 +7,7 @@ set -eu
 umask 077
 
 REPOSITORY=czw12599/NaiLink
-release=openwrt-v0.6.94
+release=openwrt-v0.6.95
 asset_dir=''
 local_cores=0
 local_core_archive=''

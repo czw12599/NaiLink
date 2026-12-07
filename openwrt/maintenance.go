@@ -751,7 +751,7 @@ func maintenanceDownloadAllowed(u *url.URL) bool {
 	}
 	switch u.Hostname() {
 	case "raw.githubusercontent.com":
-		return u.Path == "/czw12599/NaiLink/main/openwrt/core-updates.json" && u.RawQuery == "" && u.Fragment == ""
+		return u.Path == "/slobys/NaiLink/main/openwrt/core-updates.json" && u.RawQuery == "" && u.Fragment == ""
 	case "github.com", "api.github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com":
 		return true
 	}
@@ -803,7 +803,7 @@ func maintenanceDownload(ctx context.Context, address, destination string, limit
 		return err
 	}
 	repository := parts[0] + "/" + parts[1]
-	if repository != "czw12599/NaiLink" {
+	if repository != "czw12599/NaiLink" && repository != "slobys/NaiLink" && repository != "Loyalsoldier/v2ray-rules-dat" {
 		return err
 	}
 	if !dataTag.MatchString(parts[4]) || !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,199}$`).MatchString(parts[5]) {

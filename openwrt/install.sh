@@ -125,7 +125,7 @@ download_remaining() {
 	[ "$dl_remaining" -le "$dl_timeout" ] || dl_remaining=$dl_timeout
 	[ "$dl_remaining" -gt 0 ] || { dl_error=download_timeout; return 1; }
 }
-download_https() {
+download_https_once() {
 	dl_output=$1; dl_url=$2; dl_timeout=$3; dl_accept=${4:-}
 	# The whole file shares a deadline, including client/family/origin fallback.
 	# Giving each retry a fresh ten minutes can outlive the maintenance worker.
@@ -169,7 +169,24 @@ download_https() {
 	return 1
 }
 
-# Alternate GitHub-owned asset route; keep the exact release, checksums and
+# Optional mirror for GitHub-owned downloads (NAILINK_MIRROR, e.g.
+# https://gh-proxy.com): try the mirror first, then the direct route.
+# Both attempts share one deadline, and release checksums still verify
+# every downloaded file, so a bad mirror cannot slip in wrong bytes.
+download_https() {
+  dh_output=$1; dh_url=$2; dh_timeout=$3; dh_accept=${4:-}
+    dh_deadline=${5:-$(($(download_clock) + dh_timeout))}
+      case "$dh_url" in
+        https://github.com/*|https://api.github.com/*|https://raw.githubusercontent.github.com/*)
+            if [ -n "${NAILINK_MIRROR:-}" ] && \
+                  download_https_once "$dh_output" "${NAILINK_MIRROR%/}/$dh_url" "$dh_timeout" "$dh_accept" "$dh_deadline"; then
+                        return 0
+                            fi ;;
+                              esac
+                                download_https_once "$dh_output" "$dh_url" "$dh_timeout" "$dh_accept" "$dh_deadline"
+                                }
+                                
+                                # Alternate GitHub-owned asset route; keep the exact release, checksums and
 # certificate verification. Cache only private metadata for this transaction.
 download_api_asset() {
 	command -v jsonfilter >/dev/null 2>&1 || return 1

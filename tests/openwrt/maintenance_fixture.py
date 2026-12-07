@@ -9,15 +9,6 @@ import threading
 from urllib.parse import urlsplit
 
 
-# Byte substitutions simulating a mirror re-publish under the fixed
-# geodata-latest tag: the "bump" state moves the payload values while the
-# lengths stay identical, so the probe-generated protobuf framing (a single
-# CN entry per file) remains valid and only the content digest changes.
-_GEO_REPUBLISHED = {
-    "geoip.dat": (bytes((192, 0, 2, 0)), bytes((198, 51, 100, 0))),
-    "geosite.dat": (b"example.invalid", b"fixture.example"),
-}
-
 
 class MaintenanceFixture:
     def __init__(self, root, project, probe, singbox_package=None, mihomo_package=None):
@@ -34,43 +25,37 @@ class MaintenanceFixture:
             def do_GET(self):
                 path = urlsplit(self.path).path
                 outer.state["requests"].append(path)
-                if outer.state["fail"] == "metadata" and path == "/repos/czw12599/NaiLink/releases/tags/geodata-latest":
+                if outer.state["fail"] == "metadata" and path == "/repos/Loyalsoldier/v2ray-rules-dat/releases/latest":
                     self.send_error(503)
                     return
                 if outer.state["fail"] == "download":
                     self.send_error(503)
                     return
-                if singbox_package and path == "/czw12599/NaiLink/releases/download/openwrt-v0.6.35/nailink-sing-box-1.14.3-nailink.1-x86_64.tar.gz":
+                if singbox_package and path == "/slobys/NaiLink/releases/download/openwrt-v0.6.35/nailink-sing-box-1.14.3-nailink.1-x86_64.tar.gz":
                     data=singbox_package.read_bytes()
                     self.send_response(200);self.send_header("Content-Length",str(len(data)));self.end_headers();self.wfile.write(data);return
-                if mihomo_package and path == "/czw12599/NaiLink/releases/download/nailink-cores-20261117/nailink-mihomo-1.19.34-nailink.1-x86_64.tar.gz":
+                if mihomo_package and path == "/slobys/NaiLink/releases/download/nailink-cores-20261117/nailink-mihomo-1.19.34-nailink.1-x86_64.tar.gz":
                     data=mihomo_package.read_bytes()
                     if outer.state['fail']=='core_checksum':data=data[:-16]+b'corrupted-footer'
                     self.send_response(200);self.send_header("Content-Length",str(len(data)));self.end_headers();self.wfile.write(data);return
                 version = outer.state["next"]
                 tag = "openwrt-v" + version
+                geo_tag = outer.state["geo"]
                 failure = "echo 'NaiLink: Update failed; previous installation and service state restored.' >&2\nexit 23\n" if outer.state['fail'] == 'install' else ''
                 installer = ("#!/bin/sh\nrelease=" + tag + "\nset -e\n. /lib/functions.sh\nPKG_UPGRADE=1 pkgname=daed-router default_prerm\nwhile [ -e /tmp/fixture-update-hold ]; do sleep 1; done\nsleep 3\n" + failure + "PKG_UPGRADE=1 pkgname=daed-router default_postinst\nprintf '" + version + "-1\\n' > /usr/share/daed-router/version\n").encode()
                 assets = {"install.sh": installer, "SHA256SUMS": (hashlib.sha256(installer).hexdigest() + "  install.sh\n").encode()}
                 for name in ("geoip.dat", "geosite.dat"):
                     data = (fixture / name).read_bytes()
-                    if outer.state["geo"] != "20261025":
-                        data = data.replace(*_GEO_REPUBLISHED[name])
                     if outer.state["fail"] == "invalid_geodata" and name == "geosite.dat": data = b"<html>not protobuf</html>"
                     assets[name] = data
                     assets[name + ".sha256sum"] = (hashlib.sha256(data).hexdigest() + "  " + name + "\n").encode()
                 if outer.state["fail"] == "checksum": assets["geosite.dat"] += b"corrupt"
                 if path == "/repos/czw12599/NaiLink/releases":
                     data = json.dumps([{"tag_name": tag, "draft": False, "assets": [{"name": name} for name in ("install.sh", "SHA256SUMS", "manifest.tsv")]}]).encode()
-                elif path == "/repos/czw12599/NaiLink/releases/tags/geodata-latest":
-                    listing = []
-                    for name in ("geoip.dat", "geosite.dat", "geoip.dat.sha256sum", "geosite.dat.sha256sum"):
-                        entry = {"name": name}
-                        if name in assets and not name.endswith(".sha256sum"):
-                            entry["digest"] = "sha256:" + hashlib.sha256(assets[name]).hexdigest()
-                        listing.append(entry)
-                    data = json.dumps({"tag_name": "geodata-latest", "draft": False, "assets": listing}).encode()
-                elif path.startswith("/czw12599/NaiLink/releases/download/" + tag + "/") or path.startswith("/czw12599/NaiLink/releases/download/geodata-latest/"):
+                elif path == "/repos/Loyalsoldier/v2ray-rules-dat/releases/latest":
+                    listing = [{"name": name} for name in ("geoip.dat", "geosite.dat", "geoip.dat.sha256sum", "geosite.dat.sha256sum")]
+                    data = json.dumps({"tag_name": geo_tag, "draft": False, "assets": listing}).encode()
+                elif path.startswith("/czw12599/NaiLink/releases/download/" + tag + "/") or path.startswith("/Loyalsoldier/v2ray-rules-dat/releases/download/" + geo_tag + "/"):
                     data = assets.get(path.rsplit("/", 1)[-1])
                     if data is None: self.send_error(404); return
                 else:

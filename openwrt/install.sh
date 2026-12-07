@@ -177,7 +177,7 @@ download_https() {
   dh_output=$1; dh_url=$2; dh_timeout=$3; dh_accept=${4:-}
     dh_deadline=${5:-$(($(download_clock) + dh_timeout))}
       case "$dh_url" in
-        https://github.com/*|https://api.github.com/*|https://raw.githubusercontent.github.com/*)
+        https://github.com/*|https://api.github.com/*|https://raw.githubusercontent.com/*)
             if [ -n "${NAILINK_MIRROR:-}" ] && \
                   download_https_once "$dh_output" "${NAILINK_MIRROR%/}/$dh_url" "$dh_timeout" "$dh_accept" "$dh_deadline"; then
                         return 0

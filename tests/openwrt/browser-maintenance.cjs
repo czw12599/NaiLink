@@ -173,7 +173,7 @@ async function waitText(locator, pattern) {
     assert.ok(
       metadataAfter.requests
         .slice(metadataBefore.requests.length)
-        .every((p) => p === '/repos/Loyalsoldier/v2ray-rules-dat/releases/latest'),
+        .every((p) => p === '/repos/czw12599/NaiLink/releases/tags/geodata-latest'),
       'metadata checks must not download rule data',
     )
     assert.equal(rulesActions, metadataActions, 'metadata checks must not create maintenance jobs')

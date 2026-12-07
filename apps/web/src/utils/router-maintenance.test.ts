@@ -94,6 +94,44 @@ describe('maintenance state', () => {
     expect(geodataCheckExpired(undefined, 1000000)).toBe(true)
     expect(geodataCheckExpired({ ...status.geodata_check, checked: NaN }, 1000000)).toBe(true)
   })
+  it('lets the backend digest verdict override batch tags for mirrored rule data', () => {
+    const status = {
+      success: true,
+      current: '0.6.56-1',
+      geodata: { version: '202610282204', tag: '202610282204', checked: 1 },
+      geodata_check: { version: '202610282204', tag: '202610282204', checked: 1000 },
+    }
+    const withChanged = (changed?: boolean) => ({
+      ...status,
+      geodata_check: { ...status.geodata_check, ...(changed === undefined ? {} : { changed }) },
+    })
+    // Same batch tag, but the mirrored files changed underneath it.
+    expect(geodataVersionState(withChanged(true), false, false, 1000000)).toBe('available')
+    // Digest-proven identical content is the latest batch.
+    expect(geodataVersionState(withChanged(false), false, false, 1000000)).toBe('latest')
+    // The digest verdict also wins when the local batch label is older.
+    expect(
+      geodataVersionState(
+        {
+          ...withChanged(false),
+          geodata: { version: '202610272204', tag: '202610272204', checked: 1 },
+        },
+        false,
+        false,
+        1000000,
+      ),
+    ).toBe('latest')
+    // Without a digest verdict the tag comparison decides, as before.
+    expect(geodataVersionState(withChanged(undefined), false, false, 1000000)).toBe('latest')
+    expect(
+      geodataVersionState(
+        { ...status, geodata_check: { version: '202610292204', tag: '202610292204', checked: 1000 } },
+        false,
+        false,
+        1000000,
+      ),
+    ).toBe('available')
+  })
   it('recognizes an installed target without hiding rollback or other maintenance failures', () => {
     const job = {
       id: 'previous',

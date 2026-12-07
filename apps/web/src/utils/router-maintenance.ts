@@ -64,7 +64,7 @@ export interface MaintenanceStatus {
   current: string
   latest?: { version: string; tag: string; checked: number }
   geodata?: { version: string; tag: string; checked: number }
-  geodata_check?: { version?: string; tag?: string; checked: number; code?: string }
+  geodata_check?: { version?: string; tag?: string; checked: number; code?: string; changed?: boolean }
   geodata_custom?: boolean
   geodata_auto?: {
     enabled: boolean
@@ -102,6 +102,11 @@ export function geodataVersionState(
   if (geodataCheckExpired(check, now) || !check?.tag || check.version !== check.tag) return 'unknown'
   const current = status?.geodata?.tag
   if (!current) return 'unmanaged'
+  // The published tag is pinned, so tag equality cannot prove the local
+  // pair is current. When the backend compared the published asset
+  // digests against the active pair, its verdict wins over the tags.
+  if (check.changed === true) return 'available'
+  if (check.changed === false) return 'latest'
   if (current === check.tag) return 'latest'
   if (/^\d{12}$/.test(current) && /^\d{12}$/.test(check.tag) && current > check.tag) return 'ahead'
   return 'available'

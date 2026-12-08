@@ -754,19 +754,123 @@ func maintenanceDownloadAllowed(u *url.URL) bool {
 		return u.Path == "/slobys/NaiLink/main/openwrt/core-updates.json" && u.RawQuery == "" && u.Fragment == ""
 	case "github.com", "api.github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com":
 		return true
+	case "ghfast.top", "gh-proxy.com":
+		// A mirror address is only allowed when it wraps one exact pinned
+		// GitHub release asset; the wrapped target must itself be valid.
+		_, ok := maintenanceMirrorTarget(u)
+		return ok
 	}
 	return false
+}
+
+
+// maintenanceDownloadMirrors are the public GitHub mirrors the installer and
+// the upgrade script already use, in the same order.
+var maintenanceDownloadMirrors = []string{"https://ghfast.top", "https://gh-proxy.com"}
+
+var maintenanceAssetName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,199}$`)
+
+// pinnedReleaseAsset reports whether u is one exact release-asset download
+// from a repository this build is pinned to, and splits it into its parts.
+func pinnedReleaseAsset(u *url.URL) (repository, tag, name string, ok bool) {
+	if u.Hostname() != "github.com" || u.RawQuery != "" || u.Fragment != "" {
+		return "", "", "", false
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) != 6 || parts[2] != "releases" || parts[3] != "download" {
+		return "", "", "", false
+	}
+	repository = parts[0] + "/" + parts[1]
+	if repository != "czw12599/NaiLink" && repository != "slobys/NaiLink" && repository != "Loyalsoldier/v2ray-rules-dat" {
+		return "", "", "", false
+	}
+	if !dataTag.MatchString(parts[4]) || !maintenanceAssetName.MatchString(parts[5]) {
+		return "", "", "", false
+	}
+	return repository, parts[4], parts[5], true
+}
+
+// maintenanceMirrorTarget unwraps a mirror-proxied address back to the exact
+// GitHub address it carries, accepting only pinned release assets.
+func maintenanceMirrorTarget(u *url.URL) (string, bool) {
+	if u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", false
+	}
+	if u.Port() != "" && u.Port() != "443" {
+		return "", false
+	}
+	switch u.Hostname() {
+	case "ghfast.top", "gh-proxy.com":
+	default:
+		return "", false
+	}
+	inner, err := url.Parse(strings.TrimPrefix(u.Path, "/"))
+	if err != nil || inner.Scheme != "https" || inner.User != nil {
+		return "", false
+	}
+	if inner.Port() != "" && inner.Port() != "443" {
+		return "", false
+	}
+	if _, _, _, ok := pinnedReleaseAsset(inner); !ok {
+		return "", false
+	}
+	return inner.String(), true
+}
+
+// maintenanceMirrorHTTPClient serves mirror-proxied requests. Redirects may
+// stay on a mirror or land on the usual GitHub hosts, but never leave HTTPS
+// or wander to an unrelated origin.
+func maintenanceMirrorHTTPClient(ipv4 bool) *http.Client {
+	client := maintenanceHTTPClient(ipv4)
+	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if len(via) > 5 || r.URL.Scheme != "https" {
+			return errors.New("download_redirect")
+		}
+		switch r.URL.Hostname() {
+		case "ghfast.top", "gh-proxy.com", "github.com", "api.github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com":
+			return nil
+		}
+		return errors.New("download_redirect")
+	}
+	return client
+}
+
+// maintenanceMirrorDownload tries each mirror once for one pinned release
+// asset. Every mirror gets a bounded share of the transfer window so a
+// stalled mirror cannot starve the direct and API fallbacks.
+func maintenanceMirrorDownload(ctx context.Context, address, destination string, limit int64) error {
+	timeout := 30 * time.Second
+	if limit > 8<<20 {
+		timeout = 2 * time.Minute
+	}
+	var err error
+	for _, mirror := range maintenanceDownloadMirrors {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		attemptCtx, cancel := context.WithTimeout(ctx, timeout)
+		err = maintenanceDownloadAttemptsWith(attemptCtx, mirror+"/"+address, destination, limit, "application/vnd.github+json", maintenanceMirrorHTTPClient)
+		cancel()
+		if err == nil {
+			return nil
+		}
+	}
+	return err
 }
 
 // A bounded retry stays on the original HTTPS origin. A second address-family
 // attempt also handles IPv6 that connects but stalls during TLS/HTTP.
 func maintenanceDownloadAttempts(ctx context.Context, address, destination string, limit int64, accept string) error {
+	return maintenanceDownloadAttemptsWith(ctx, address, destination, limit, accept, maintenanceHTTPClient)
+}
+
+func maintenanceDownloadAttemptsWith(ctx context.Context, address, destination string, limit int64, accept string, clientFor func(bool) *http.Client) error {
 	var err error
 	for _, ipv4 := range []bool{false, true} {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		err = maintenanceDownloadAttempt(ctx, address, destination, limit, accept, ipv4)
+		err = maintenanceDownloadAttempt(ctx, address, destination, limit, accept, clientFor(ipv4))
 		if err == nil {
 			return nil
 		}
@@ -795,27 +899,32 @@ func maintenanceDownload(ctx context.Context, address, destination string, limit
 	if err == nil || ctx.Err() != nil {
 		return err
 	}
+	repository, tag, name, pinned := pinnedReleaseAsset(parsed)
+	if !pinned {
+		return err
+	}
+	// When the website route fails on reachability (DNS, connect or stall),
+	// try the mirrors the installer already uses. A mirror only ever carries
+	// one exact pinned asset, and callers verify the downloaded bytes
+	// against GitHub-published checksums before anything is installed.
+	switch downloadFailureCode(err) {
+	case "download_dns", "download_timeout", "download_connection":
+		if mirrorErr := maintenanceMirrorDownload(ctx, address, destination, limit); mirrorErr == nil {
+			return nil
+		} else if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
 	// The GitHub website and its public API have different reachability on some
 	// router networks. Resolve an exact asset ID from the pinned release; never
-	// trust a returned download URL or use a third-party mirror.
-	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
-	if parsed.Hostname() != "github.com" || parsed.RawQuery != "" || parsed.Fragment != "" || len(parts) != 6 || parts[2] != "releases" || parts[3] != "download" {
-		return err
-	}
-	repository := parts[0] + "/" + parts[1]
-	if repository != "czw12599/NaiLink" && repository != "slobys/NaiLink" && repository != "Loyalsoldier/v2ray-rules-dat" {
-		return err
-	}
-	if !dataTag.MatchString(parts[4]) || !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,199}$`).MatchString(parts[5]) {
-		return err
-	}
+	// trust a returned download URL.
 	meta, createErr := os.CreateTemp(filepath.Dir(destination), ".release-*")
 	if createErr != nil {
 		return createErr
 	}
 	meta.Close()
 	defer os.Remove(meta.Name())
-	metadata := "https://api.github.com/repos/" + repository + "/releases/tags/" + parts[4]
+	metadata := "https://api.github.com/repos/" + repository + "/releases/tags/" + tag
 	if fetchErr := maintenanceDownloadAttempts(ctx, metadata, meta.Name(), 4<<20, "application/vnd.github+json"); fetchErr != nil {
 		return fetchErr
 	}
@@ -832,12 +941,12 @@ func maintenanceDownload(ctx context.Context, address, destination string, limit
 	if readErr != nil {
 		return readErr
 	}
-	if json.Unmarshal(data, &release) != nil || release.Draft || release.Tag != parts[4] {
+	if json.Unmarshal(data, &release) != nil || release.Draft || release.Tag != tag {
 		return errors.New("download_invalid")
 	}
 	id := int64(0)
 	for _, asset := range release.Assets {
-		if asset.Name == parts[5] {
+		if asset.Name == name {
 			if id != 0 || asset.ID <= 0 || asset.State != "uploaded" {
 				return errors.New("download_invalid")
 			}
@@ -875,8 +984,7 @@ func maintenanceHTTPClient(ipv4 bool) *http.Client {
 	}}
 }
 
-func maintenanceDownloadAttempt(ctx context.Context, address, destination string, limit int64, accept string, ipv4 bool) error {
-	client := maintenanceHTTPClient(ipv4)
+func maintenanceDownloadAttempt(ctx context.Context, address, destination string, limit int64, accept string, client *http.Client) error {
 	defer client.CloseIdleConnections()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {

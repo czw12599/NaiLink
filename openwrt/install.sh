@@ -7,7 +7,7 @@ set -eu
 umask 077
 
 REPOSITORY=czw12599/NaiLink
-release=openwrt-v0.6.97
+release=openwrt-v0.6.98
 asset_dir=''
 local_cores=0
 local_core_archive=''
@@ -40,6 +40,11 @@ was_running=0
 was_autostart=0
 prepare_deadline=''
 prepare_timeout=900
+progress_file=''
+progress_stage=''
+progress_base=0
+progress_total=0
+progress_watcher=''
 
 fail() { printf 'NaiLink: %s\n' "$*" >&2; exit 1; }
 usage() {
@@ -51,6 +56,8 @@ Usage: sh install.sh [--install | --uninstall | --reinstall] [--latest | --relea
   --update-only Require an existing managed install; never install fresh.
   --core NAME   First install with sing-box or mihomo. Use --check to preview.
   --prepare-timeout SECONDS  Upgrade preparation budget, from 1 to 900 seconds.
+  --progress-file PATH  Write update progress JSON (stage and download bytes)
+                to PATH for the panel; unset keeps standalone output unchanged.
   --uninstall   Back up data, remove NaiLink packages and clear its config/data.
   --reinstall   Verify new assets, then back up/uninstall and install fresh.
   --check       Read-only compatibility check; no package/repository changes.
@@ -97,6 +104,60 @@ show_menu() {
 		esac
 	done
 }
+# Optional panel progress reporting (--progress-file). Every helper is a
+# no-op without it, so standalone runs keep their existing behavior. The
+# maintenance backend merges this file into the job status the panel polls.
+# Writes are atomic (rename) and carry only a fixed stage name and byte
+# counts, so the JSON needs no escaping.
+progress_write() {
+	[ -n "$progress_file" ] || return 0
+	progress_tmp="$progress_file.tmp.$$"
+	if printf '{"stage":"%s","downloaded":%s,"total":%s,"updated":%s}\n' \
+		"$progress_stage" "$1" "$progress_total" "$(date +%s)" > "$progress_tmp" 2>/dev/null; then
+		mv -f "$progress_tmp" "$progress_file" 2>/dev/null || rm -f "$progress_tmp"
+	else
+		rm -f "$progress_tmp"
+	fi
+}
+progress_set_stage() {
+	progress_stage=$1
+	progress_write "$progress_base"
+}
+progress_size() {
+	# BusyBox stat is part of the target firmware; without it byte counts
+	# stay at the completed-files base instead of failing the update.
+	progress_bytes=$(stat -c %s "$1" 2>/dev/null) || progress_bytes=''
+	case "$progress_bytes" in ''|*[!0-9]*) progress_bytes=0 ;; esac
+	printf '%s\n' "$progress_bytes"
+}
+# Poll the growing download so the panel can show bytes and speed while
+# curl/uclient-fetch runs in the foreground. The watcher only reads the
+# output file size; it dies with the installer (parent check) and is always
+# stopped by fetch() before the next stage is reported.
+progress_watch_start() {
+	[ -n "$progress_file" ] || return 0
+	progress_watch_stop
+	(
+		progress_seen=0
+		while [ "$progress_seen" -lt 3600 ] && kill -0 $$ 2>/dev/null; do
+			progress_write "$((progress_base + $(progress_size "$1")))"
+			progress_seen=$((progress_seen + 1))
+			sleep 1
+		done
+	) &
+	progress_watcher=$!
+}
+progress_watch_stop() {
+	[ -n "$progress_watcher" ] || return 0
+	kill "$progress_watcher" 2>/dev/null || :
+	wait "$progress_watcher" 2>/dev/null || :
+	progress_watcher=''
+}
+progress_add_file() {
+	[ -n "$progress_file" ] || return 0
+	progress_base=$((progress_base + $(progress_size "$1")))
+	progress_write "$progress_base"
+}
 download_clock() {
 	# Linux uptime is monotonic even while NTP corrects the wall clock.
 	if [ -r /proc/uptime ]; then
@@ -136,7 +197,7 @@ download_https_once() {
 	# Never keep a partial response or disable HTTPS certificate verification.
 	if command -v curl >/dev/null 2>&1; then
 		set -- --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --tlsv1.2 \
-			--connect-timeout 10 --user-agent 'NaiLink-installer'
+			--connect-timeout 10 --speed-limit 2048 --speed-time 30 --user-agent 'NaiLink-installer'
 		[ -z "$dl_accept" ] || set -- "$@" --header "$dl_accept"
 		dl_exit=0
 		download_remaining || return 1
@@ -171,20 +232,39 @@ download_https_once() {
 
 # Optional mirrors for GitHub-owned downloads (NAILINK_MIRROR may hold
 # several space-separated mirror prefixes, tried in order, e.g.
-# "https://ghfast.top https://gh-proxy.com"): try each mirror first,
-# then the direct route. All attempts share one deadline, and release
-# checksums still verify every downloaded file, so a bad mirror cannot
-# slip in wrong bytes.
+# "https://ghfast.top https://gh-proxy.com"): an explicitly configured
+# mirror list is tried first, then the direct route. Without one, the
+# direct route goes first and the public mirrors the maintenance backend
+# already uses are the fallback when it cannot be reached, so a panel
+# update is not stuck on a direct GitHub route that never answers. All
+# attempts share one deadline, and release checksums still verify every
+# downloaded file, so a bad mirror cannot slip in wrong bytes.
 download_https() {
 	dh_output=$1; dh_url=$2; dh_timeout=$3; dh_accept=${4:-}
 	dh_deadline=${5:-$(($(download_clock) + dh_timeout))}
 	case "$dh_url" in
 	https://github.com/*|https://api.github.com/*|https://raw.githubusercontent.com/*)
-		for dh_mirror in ${NAILINK_MIRROR:-}; do
-			if download_https_once "$dh_output" "${dh_mirror%/}/$dh_url" "$dh_timeout" "$dh_accept" "$dh_deadline"; then
+		if [ -n "${NAILINK_MIRROR:-}" ]; then
+			for dh_mirror in $NAILINK_MIRROR; do
+				if download_https_once "$dh_output" "${dh_mirror%/}/$dh_url" "$dh_timeout" "$dh_accept" "$dh_deadline"; then
+					return 0
+				fi
+			done
+		else
+			if download_https_once "$dh_output" "$dh_url" "$dh_timeout" "$dh_accept" "$dh_deadline"; then
 				return 0
 			fi
-		done
+			case "$dl_error" in
+			download_dns|download_timeout|download_connection)
+				for dh_mirror in https://ghfast.top https://gh-proxy.com; do
+					if download_https_once "$dh_output" "${dh_mirror%/}/$dh_url" "$dh_timeout" "$dh_accept" "$dh_deadline"; then
+						return 0
+					fi
+				done
+				;;
+			esac
+			return 1
+		fi
 		;;
 	esac
 	download_https_once "$dh_output" "$dh_url" "$dh_timeout" "$dh_accept" "$dh_deadline"
@@ -332,6 +412,7 @@ install_latest() {
 cleanup() {
 	result=$?
 	trap - EXIT HUP INT TERM
+	progress_watch_stop
 	if [ "$result" -ne 0 ] && [ "$stopped" = 1 ]; then
 		# Package maintainer scripts may have restarted the managed service.
 		if [ -x /etc/init.d/daed ]; then /etc/init.d/daed stop >/dev/null 2>&1 || :; fi
@@ -366,6 +447,10 @@ while [ "$#" -gt 0 ]; do
 		[ "$#" -ge 2 ] || fail 'Missing preparation timeout.'
 		if ! printf '%s\n' "$2" | grep -Eq '^[1-9][0-9]{0,2}$' || [ "$2" -gt 900 ]; then fail 'Invalid preparation timeout.'; fi
 		prepare_timeout=$2; shift 2 ;;
+	--progress-file)
+		[ "$#" -ge 2 ] || fail 'Missing progress file path.'
+		case "$2" in /*) progress_file=$2 ;; *) fail 'Progress file must be an absolute path.' ;; esac
+		shift 2 ;;
 	--install|--uninstall|--reinstall) action=${1#--}; explicit_action=1; shift ;;
 	--check) mode=check; explicit_action=1; shift ;;
 	--dry-run) mode=dry-run; explicit_action=1; shift ;;
@@ -734,16 +819,22 @@ fi
 fetch() {
 	name=$1
 	case "$name" in ''|.*|*[!a-zA-Z0-9._-]*) fail 'Invalid asset filename.' ;; esac
+	progress_set_stage downloading
 	if [ -n "$asset_dir" ]; then
 		cp "$asset_dir/$name" "$stage/$name" || fail "Missing local asset: $name"
 	else
 		asset_timeout=180
 		case "$name" in *.ipk|*.apk) asset_timeout=600 ;; esac
-		if ! download_release_asset "$name" "$stage/$name" "$asset_timeout"; then
+		progress_watch_start "$stage/$name"
+		if download_release_asset "$name" "$stage/$name" "$asset_timeout"; then
+			progress_watch_stop
+		else
+			progress_watch_stop
 			printf 'NAILINK_DOWNLOAD_ERROR=%s\n' "$dl_error" >&2
 			fail "Cannot download $name. Both official GitHub routes were tried when available. Check router DNS, HTTPS access, CA certificates and system time. Existing service/data were not changed."
 		fi
 	fi
+	progress_add_file "$stage/$name"
 }
 
 check_environment() {
@@ -803,6 +894,7 @@ verify_record() {
 	hash=$(printf '%s\n' "$row" | cut -f5)
 	if [ "${#hash}" != 64 ] || ! printf '%s\n' "$hash" | grep -Eq '^[a-f0-9]+$'; then fail 'Invalid checksum.'; fi
 	fetch "$file"
+	progress_set_stage verifying
 	printf '%s  %s\n' "$hash" "$stage/$file" | sha256sum -c - >/dev/null || fail "Checksum mismatch: $file"
 }
 prepare_rollback_manifest() {
@@ -1048,6 +1140,10 @@ if [ "$local_cores" = 1 ] && [ -n "$first_core" ]; then
 	fi
 fi
 check_staging_space "$((new_runtime_bytes + new_plugin_bytes + old_runtime_bytes + old_plugin_bytes + core_bytes))"
+# Panel progress total: bytes already fetched (manifest, checker, probe)
+# plus every package still to download, including the rollback pair.
+progress_total=$((progress_base + new_runtime_bytes + new_plugin_bytes + old_runtime_bytes + old_plugin_bytes))
+progress_write "$progress_base"
 if [ "$core_bytes" -gt 0 ]; then
 	core_hash=$(awk -v file="$core_name" '$2 == file {hash=$1; count++} END {if (count!=1) exit 1; print hash}' "$core_dir/SHA256SUMS") ||
 		fail 'Missing bundled optional core checksum.'
@@ -1089,11 +1185,16 @@ fi
 if [ "$managed" = 1 ]; then
 	[ -n "$prepare_deadline" ] || prepare_deadline=$(($(download_clock) + prepare_timeout))
 	prepare_rollback
+	# Rollback downloads ran in a subshell; fold their bytes into the
+	# panel progress base the watcher was already reporting from.
+	progress_base=$((progress_base + old_runtime_bytes + old_plugin_bytes))
+	progress_write "$progress_base"
 fi
 if [ -n "$prepare_deadline" ] && [ "$(download_clock)" -ge "$prepare_deadline" ]; then
 	fail 'Update preparation timed out. Existing service/data were not changed.'
 fi
 if [ "$managed" = 1 ]; then
+	progress_set_stage backup
 	prepare_backup
 	check_upgrade_space
 fi
@@ -1118,6 +1219,7 @@ if [ "$managed" = 1 ]; then
 	write_configuration_backup "$backup" "$rules_archive" etc/config/daed usr/share/daed-router/version || fail 'Cannot back up existing data: configuration archive could not be verified.'
 	backup_verified=1
 fi
+progress_set_stage installing
 if [ "$resume_first_core" = 0 ]; then
 	packages_changed=1
 	if [ "$format" = apk ]; then
@@ -1165,6 +1267,7 @@ else
 fi
 /etc/init.d/rpcd reload
 if [ "$was_running" = 1 ]; then
+	progress_set_stage restarting
 	/etc/init.d/daed start
 	listen=$(/usr/libexec/daed/check --listen) || fail 'Installed listen address is invalid.'
 	wait_management_http "$listen" || { /etc/init.d/daed stop; fail 'Management HTTP did not become ready. Check Services > NaiLink > Logs.'; }

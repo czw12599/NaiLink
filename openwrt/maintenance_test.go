@@ -309,6 +309,59 @@ func TestMaintenanceInstallerChecksumAndPreservedData(t *testing.T) {
 	}
 }
 
+func TestMaintenanceUpdateProgressReportedAndSanitized(t *testing.T) {
+	m := maintenanceFixture(t)
+	job := maintenanceJob{ID: "fixture", Action: "update", State: "queued", Phase: "installing",
+		Target: "openwrt-v0.6.33", Started: m.now().Unix(), Updated: m.now().Unix()}
+	writeMaintenanceJSON(filepath.Join(m.stateDir, "job.json"), job)
+	writeMaintenanceJSON(filepath.Join(m.stateDir, "progress.json"),
+		maintenanceProgress{Stage: "downloading", Downloaded: 150, Total: 100, Updated: m.now().Unix()})
+	progress := m.status().Job.Progress
+	if progress == nil || progress.Stage != "downloading" || progress.Downloaded != 100 || progress.Total != 100 {
+		t.Fatalf("installer progress not merged/clamped: %+v", progress)
+	}
+	for _, bad := range []maintenanceProgress{
+		{Stage: "bogus", Downloaded: 1, Total: 2, Updated: m.now().Unix()},
+		{Stage: "downloading", Downloaded: -1, Total: 2, Updated: m.now().Unix()},
+		{Stage: "downloading", Downloaded: 1, Total: 2, Updated: 0},
+	} {
+		writeMaintenanceJSON(filepath.Join(m.stateDir, "progress.json"), bad)
+		if m.status().Job.Progress != nil {
+			t.Fatalf("malformed progress shown: %+v", bad)
+		}
+	}
+	job.State, job.Phase = "success", "finished"
+	writeMaintenanceJSON(filepath.Join(m.stateDir, "job.json"), job)
+	writeMaintenanceJSON(filepath.Join(m.stateDir, "progress.json"),
+		maintenanceProgress{Stage: "restarting", Downloaded: 100, Total: 100, Updated: m.now().Unix()})
+	if m.status().Job.Progress != nil {
+		t.Fatal("stale progress attached to finished job")
+	}
+	// The installer must be told where to report progress, with the
+	// preparation budget still last for existing callers/tests.
+	writeMaintenanceJSON(filepath.Join(m.stateDir, "latest.json"), releaseInfo{"0.6.33", "openwrt-v0.6.33", m.now().Unix()})
+	script := []byte("#!/bin/sh\nrelease=openwrt-v0.6.33\n")
+	hash := sha256.Sum256(script)
+	base := "https://github.com/czw12599/NaiLink/releases/download/openwrt-v0.6.33/"
+	m.fetch = fixtureFetch(map[string][]byte{base + "install.sh": script, base + "SHA256SUMS": []byte(hex.EncodeToString(hash[:]) + "  install.sh\n")})
+	var installerArgs []string
+	m.run = func(_ context.Context, args ...string) ([]byte, error) {
+		if args[0] == m.initScript || len(args) > 1 && args[1] == "-n" {
+			return nil, nil
+		}
+		installerArgs = args
+		return nil, os.WriteFile(m.versionFile, []byte("0.6.33-1\n"), 0600)
+	}
+	if result := runFixtureJob(t, m, "update"); result.Job.State != "success" {
+		t.Fatalf("update failed: %+v", result.Job)
+	}
+	joined := strings.Join(installerArgs, " ")
+	if !strings.Contains(joined, "--progress-file "+filepath.Join(m.stateDir, "progress.json")) ||
+		installerArgs[len(installerArgs)-2] != "--prepare-timeout" {
+		t.Fatalf("installer progress/budget args wrong: %v", installerArgs)
+	}
+}
+
 func TestMaintenanceDownloadFailuresNeverRunInstaller(t *testing.T) {
 	for _, code := range append([]string{"download_failed"}, downloadFailureCodes...) {
 		t.Run(code, func(t *testing.T) {

@@ -41,15 +41,27 @@ func queuedMaintenanceStale(updated, now int64) bool {
 }
 
 type maintenanceJob struct {
-	ID      string `json:"id"`
-	Action  string `json:"action"`
-	State   string `json:"state"`
-	Phase   string `json:"phase"`
-	Code    string `json:"code,omitempty"`
-	Target  string `json:"target,omitempty"`
-	Batch   string `json:"batch,omitempty"`
-	Started int64  `json:"started"`
-	Updated int64  `json:"updated"`
+	ID       string               `json:"id"`
+	Action   string               `json:"action"`
+	State    string               `json:"state"`
+	Phase    string               `json:"phase"`
+	Code     string               `json:"code,omitempty"`
+	Target   string               `json:"target,omitempty"`
+	Batch    string               `json:"batch,omitempty"`
+	Started  int64                `json:"started"`
+	Updated  int64                `json:"updated"`
+	Progress *maintenanceProgress `json:"progress,omitempty"`
+}
+
+// maintenanceProgress is reported by the installer (--progress-file) while
+// an online update runs: the package download, backup, install and service
+// restart all happen inside install.sh, so without this the panel can only
+// show an endless spinner for the whole installing phase.
+type maintenanceProgress struct {
+	Stage      string `json:"stage"`
+	Downloaded int64  `json:"downloaded"`
+	Total      int64  `json:"total"`
+	Updated    int64  `json:"updated"`
 }
 type releaseInfo struct {
 	Version string `json:"version"`
@@ -278,9 +290,34 @@ func (m *maintenanceManager) status() maintenanceStatus {
 				lock.Close()
 			}
 		}
+		if job.Action == "update" && (job.State == "queued" || job.State == "running") {
+			job.Progress = m.updateProgress()
+		}
 		s.Job = &job
 	}
 	return s
+}
+
+// updateProgress reads the installer's progress file for a running update
+// job. Anything malformed is dropped rather than shown: the panel falls
+// back to the phase text it already had.
+func (m *maintenanceManager) updateProgress() *maintenanceProgress {
+	var progress maintenanceProgress
+	if readMaintenanceJSON(filepath.Join(m.stateDir, "progress.json"), &progress) != nil {
+		return nil
+	}
+	switch progress.Stage {
+	case "downloading", "verifying", "backup", "installing", "restarting":
+	default:
+		return nil
+	}
+	if progress.Downloaded < 0 || progress.Total < 0 || progress.Updated <= 0 {
+		return nil
+	}
+	if progress.Total > 0 && progress.Downloaded > progress.Total {
+		progress.Downloaded = progress.Total
+	}
+	return &progress
 }
 func (m *maintenanceManager) save(job *maintenanceJob, phase string) error {
 	job.Phase = phase
@@ -345,6 +382,8 @@ func (m *maintenanceManager) startTask(action, requestID string) maintenanceStat
 	if requestID != "" {
 		job.ID = requestID
 	}
+	// A previous update's progress must never bleed into this job.
+	_ = os.Remove(filepath.Join(m.stateDir, "progress.json"))
 	if err = m.save(&job, "queued"); err != nil {
 		return maintenanceStatus{Code: "state_failed"}
 	}
@@ -674,7 +713,9 @@ func (m *maintenanceManager) installUpdate(ctx context.Context, job *maintenance
 	if !versionNewer(strings.TrimPrefix(job.Target, "openwrt-v"), m.current()) {
 		return errors.New("version_changed")
 	}
-	output, err := m.run(ctx, "/bin/sh", installer, "--install", "--update-only", "--release", job.Target, "--prepare-timeout", strconv.Itoa(prepareSeconds))
+	progressPath := filepath.Join(m.stateDir, "progress.json")
+	_ = os.Remove(progressPath)
+	output, err := m.run(ctx, "/bin/sh", installer, "--install", "--update-only", "--release", job.Target, "--progress-file", progressPath, "--prepare-timeout", strconv.Itoa(prepareSeconds))
 	if err != nil {
 		text := string(output)
 		if strings.Contains(text, "previous installation and service state restored") {
@@ -762,7 +803,6 @@ func maintenanceDownloadAllowed(u *url.URL) bool {
 	}
 	return false
 }
-
 
 // maintenanceDownloadMirrors are the public GitHub mirrors the installer and
 // the upgrade script already use, in the same order.

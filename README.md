@@ -16,11 +16,11 @@
 
 管理节点、订阅和群组，测试节点延迟，查看实时流量，配置 DNS 与路由。支持电脑、手机和多种主题，沿用路由器 LuCI 登录，无需另设账户。
 
-基于 [daed](https://github.com/daeuniverse/daed) 二次开发，独立维护。当前版本为 **[0.6.96 正式版](https://github.com/czw12599/NaiLink/releases/tag/openwrt-v0.6.96)**，提供 IPK、APK v3 和通用安装包。
+基于 [daed](https://github.com/daeuniverse/daed) 二次开发，独立维护。当前版本为 **[0.6.97 正式版](https://github.com/czw12599/NaiLink/releases/tag/openwrt-v0.6.97)**，提供 IPK、APK v3 和通用安装包。
 
-**0.6.96 起面板内下载支持国内镜像**：规则库、内核包等组件直连 GitHub 失败（超时/连不上）时，自动改走 ghfast.top、gh-proxy.com 镜像，下载内容仍按官方校验和验证；**0.6.95 起内核包与规则库恢复官方源**：可选内核包读上游 slobys 内核目录、规则库直连 Loyalsoldier 发布，有更新无需再自建（0.6.94 的自建发布 `nailink-cores-20261117`、`geodata-latest` 保留作备用）；新增一键升级脚本 `upgrade.sh`（自动下载、验签、装包并重启）。0.6.94 为全部组件自建版；再前 0.6.93 为本分支首个正式发布：新增规则库自动更新，移除面板顶部社区链接；同时包含 0.6.92 修复 dae 首装缺少 BTF 的改动。 菜单 1 在软件源无法补齐时，可读取与固件目标和内核 ABI 完全匹配的备用 BTF。当前提供官方 OpenWrt 25.12.6 的 `rockchip/armv8` 和 `x86/64` 附件。[适用范围](https://czw12599.github.io/NaiLink/installation.html)
+**0.6.97 起 daed 启动前自动清理残留的 daens 命名空间孤儿挂载**：改配置重启 daed 不再卡 `namespace_setup`，无需整机重启；**0.6.96 起面板内下载支持国内镜像**：规则库、内核包等组件直连 GitHub 失败（超时/连不上）时，自动改走 ghfast.top、gh-proxy.com 镜像，下载内容仍按官方校验和验证；**0.6.95 起内核包与规则库恢复官方源**：可选内核包读上游 slobys 内核目录、规则库直连 Loyalsoldier 发布，有更新无需再自建（0.6.94 的自建发布 `nailink-cores-20261117`、`geodata-latest` 保留作备用）；新增一键升级脚本 `upgrade.sh`（自动下载、验签、装包并重启）。0.6.94 为全部组件自建版；再前 0.6.93 为本分支首个正式发布：新增规则库自动更新，移除面板顶部社区链接；同时包含 0.6.92 修复 dae 首装缺少 BTF 的改动。 菜单 1 在软件源无法补齐时，可读取与固件目标和内核 ABI 完全匹配的备用 BTF。当前提供官方 OpenWrt 25.12.6 的 `rockchip/armv8` 和 `x86/64` 附件。[适用范围](https://czw12599.github.io/NaiLink/installation.html)
 
-**通用安装包**覆盖已适配的 x86_64 和 ARM64 固件。先在电脑下载，上传并解压后在软路由运行 `sh install.sh` 打开中文菜单。安装时从本地选取适合的 IPK 或 APK，并读取可选内核。缺少系统依赖时使用当前固件自身的软件源。[通用安装包](https://github.com/czw12599/NaiLink/releases/download/openwrt-v0.6.96/NaiLink-0.6.96-universal.tar.gz) · [安装说明](https://czw12599.github.io/NaiLink/installation.html#portable)
+**通用安装包**覆盖已适配的 x86_64 和 ARM64 固件。先在电脑下载，上传并解压后在软路由运行 `sh install.sh` 打开中文菜单。安装时从本地选取适合的 IPK 或 APK，并读取可选内核。缺少系统依赖时使用当前固件自身的软件源。[通用安装包](https://github.com/czw12599/NaiLink/releases/download/openwrt-v0.6.97/NaiLink-0.6.97-universal.tar.gz) · [安装说明](https://czw12599.github.io/NaiLink/installation.html#portable)
 
 **0.6.90 改善面板性能和升级体验**。修复双列键盘跨列排序，压缩 LuCI 资源，按需加载订阅节点。升级前检查暂存和回退空间，保留现有节点与配置。实机验证 dae、sing-box 和 mihomo 的五种接管模式。
 
@@ -128,7 +128,7 @@ nl=$(uclient-fetch -O- https://czw12599.github.io/NaiLink/install.sh) && sh -c "
 
 ## 源码与交流
 
-[完整源码包](https://github.com/czw12599/NaiLink/releases/download/openwrt-v0.6.96/daed-openwrt-source.tar.gz) · [构建说明](openwrt/README.md#开发) · [验证记录](openwrt/VALIDATION.md) · [Logo](docs/site/assets/nailink-logo.png)
+[完整源码包](https://github.com/czw12599/NaiLink/releases/download/openwrt-v0.6.97/daed-openwrt-source.tar.gz) · [构建说明](openwrt/README.md#开发) · [验证记录](openwrt/VALIDATION.md) · [Logo](docs/site/assets/nailink-logo.png)
 
 编译请使用完整源码包，或 `git clone --recurse-submodules https://github.com/czw12599/NaiLink.git`。GitHub 的 Download ZIP 不包含后端子模块。
 

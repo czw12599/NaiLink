@@ -3,14 +3,20 @@ import {
   checkGeodataVersion,
   coreProblemLabel,
   coreTransitionActive,
+  downloadStalled,
+  formatBytes,
   geodataCheckExpired,
   geodataVersionState,
   jobActive,
   maintenanceAccessExpired,
   newerVersion,
+  progressPercent,
   readMaintenance,
   releaseCheckExpired,
+  sampleProgress,
+  updateStageIndex,
   updateTargetInstalled,
+  type MaintenanceJob,
 } from './router-maintenance'
 
 describe('maintenance state', () => {
@@ -238,5 +244,51 @@ describe('maintenance state', () => {
       expect(jobActive({ id: 'a', action: 'update', state, phase: 'installing', started: 0, updated: 0 })).toBe(
         ['queued', 'running'].includes(state),
       )
+  })
+  it('maps installer progress to dialog stages, percent and byte labels', () => {
+    const job = (stage: NonNullable<MaintenanceJob['progress']>['stage']): MaintenanceJob => ({
+      id: 'a',
+      action: 'update',
+      state: 'running',
+      phase: 'installing',
+      started: 0,
+      updated: 0,
+      progress: { stage, downloaded: 15 * 1024 * 1024, total: 30 * 1024 * 1024, updated: 1 },
+    })
+    expect(updateStageIndex(job('downloading'))).toBe(0)
+    expect(updateStageIndex(job('verifying'))).toBe(0)
+    expect(updateStageIndex(job('backup'))).toBe(1)
+    expect(updateStageIndex(job('installing'))).toBe(2)
+    expect(updateStageIndex(job('restarting'))).toBe(3)
+    expect(updateStageIndex(undefined)).toBe(0)
+    expect(progressPercent(job('downloading').progress)).toBe(50)
+    expect(progressPercent({ stage: 'downloading', downloaded: 5, total: 0, updated: 1 })).toBeUndefined()
+    expect(progressPercent(undefined)).toBeUndefined()
+    expect(formatBytes(512)).toBe('512 B')
+    expect(formatBytes(1536)).toBe('1.5 KB')
+    expect(formatBytes(15 * 1024 * 1024)).toBe('15.0 MB')
+    expect(formatBytes(-1)).toBe('0 B')
+  })
+  it('samples download speed and flags a stalled mirror only while downloading', () => {
+    const at = (downloaded: number, stage: 'downloading' | 'installing' = 'downloading') => ({
+      stage,
+      downloaded,
+      total: 100 * 1024 * 1024,
+      updated: 1,
+    })
+    let sample = sampleProgress(undefined, at(0), 1000)
+    sample = sampleProgress(sample, at(2 * 1024 * 1024), 3000)
+    expect(sample.speed).toBe(1024 * 1024)
+    expect(sample.lastChangeAt).toBe(3000)
+    sample = sampleProgress(sample, at(2 * 1024 * 1024), 5000)
+    expect(sample.speed).toBe(0)
+    expect(sample.lastChangeAt).toBe(3000)
+    expect(downloadStalled(at(2 * 1024 * 1024), sample, 3000 + 179000)).toBe(false)
+    expect(downloadStalled(at(2 * 1024 * 1024), sample, 3000 + 180000)).toBe(true)
+    expect(downloadStalled(at(2 * 1024 * 1024, 'installing'), sample, 3000 + 600000)).toBe(false)
+    // A restarted download (byte count reset) starts a fresh sample.
+    sample = sampleProgress(sample, at(1024), 9000)
+    expect(sample.lastChangeAt).toBe(9000)
+    expect(downloadStalled(at(1024), sample, 9000 + 60000)).toBe(false)
   })
 })

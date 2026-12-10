@@ -48,6 +48,12 @@ export interface CoreStatus {
   extra_version?: string
   plan?: CorePlan
 }
+export interface MaintenanceProgress {
+  stage: 'downloading' | 'verifying' | 'backup' | 'installing' | 'restarting'
+  downloaded: number
+  total: number
+  updated: number
+}
 export interface MaintenanceJob {
   id: string
   action: MaintenanceAction
@@ -57,6 +63,7 @@ export interface MaintenanceJob {
   target?: string
   started: number
   updated: number
+  progress?: MaintenanceProgress
 }
 export interface MaintenanceStatus {
   success: boolean
@@ -225,6 +232,80 @@ export const maintenanceMessages: Record<string, string> = {
 
 export function jobActive(job?: MaintenanceJob) {
   return job?.state === 'queued' || job?.state === 'running'
+}
+
+// Online-update stages shown in the dialog. Download and checksum verify
+// interleave per package inside the installer, so they share one step.
+export const updateStageLabels = ['下载并校验', '备份', '安装', '重启服务'] as const
+
+export function updateStageIndex(job?: MaintenanceJob) {
+  switch (job?.progress?.stage) {
+    case 'backup':
+      return 1
+    case 'installing':
+      return 2
+    case 'restarting':
+      return 3
+    case 'downloading':
+    case 'verifying':
+    default:
+      // Before the installer reports, the backend phase is still in the
+      // download/verify step (small files) or just entering install.
+      return 0
+  }
+}
+
+export function formatBytes(bytes: number) {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B'
+  if (bytes < 1024) return `${Math.round(bytes)} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+  return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`
+}
+
+export function progressPercent(progress?: MaintenanceProgress) {
+  if (!progress || progress.total <= 0) return undefined
+  return Math.min(100, Math.floor((progress.downloaded / progress.total) * 100))
+}
+
+export interface ProgressSample {
+  downloaded: number
+  at: number
+  lastChangeAt: number
+  speed: number
+}
+
+// Fold one polled progress reading into the running sample used for the
+// speed readout and the no-progress (stalled mirror) hint.
+export function sampleProgress(
+  previous: ProgressSample | undefined,
+  progress: MaintenanceProgress,
+  now = Date.now(),
+): ProgressSample {
+  if (!previous || progress.downloaded < previous.downloaded)
+    return { downloaded: progress.downloaded, at: now, lastChangeAt: now, speed: 0 }
+  const elapsed = (now - previous.at) / 1000
+  const speed = elapsed > 0 ? Math.max(0, (progress.downloaded - previous.downloaded) / elapsed) : previous.speed
+  return {
+    downloaded: progress.downloaded,
+    at: now,
+    lastChangeAt: progress.downloaded > previous.downloaded ? now : previous.lastChangeAt,
+    speed,
+  }
+}
+
+export function downloadStalled(
+  progress: MaintenanceProgress | undefined,
+  sample: ProgressSample | undefined,
+  now = Date.now(),
+) {
+  return (
+    !!progress &&
+    !!sample &&
+    progress.stage === 'downloading' &&
+    progress.downloaded === sample.downloaded &&
+    now - sample.lastChangeAt >= 180000
+  )
 }
 
 export function updateTargetInstalled(job: MaintenanceJob | undefined, current: string) {

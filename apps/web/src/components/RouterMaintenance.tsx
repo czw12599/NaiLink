@@ -1,5 +1,16 @@
-import { ChevronDown, Database, Download, Globe2, LoaderCircle, MapPin, RefreshCw, ShieldCheck, X } from 'lucide-react'
-import { useId, useRef, useState } from 'react'
+import {
+  Check,
+  ChevronDown,
+  Database,
+  Download,
+  Globe2,
+  LoaderCircle,
+  MapPin,
+  RefreshCw,
+  ShieldCheck,
+  X,
+} from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Button } from '~/components/ui/button'
 import {
   Dialog,
@@ -19,18 +30,36 @@ import {
 import { Switch } from '~/components/ui/switch'
 import { useGeodataAuto, useGeodataVersionCheck, useRouterMaintenance } from '~/hooks/useRouterMaintenance'
 import {
+  downloadStalled,
+  formatBytes,
   geodataCheckExpired,
   geodataVersionState,
   jobActive,
   maintenanceMessages,
   newerVersion,
+  progressPercent,
   releaseCheckExpired,
+  sampleProgress,
+  updateStageIndex,
+  updateStageLabels,
   updateTargetInstalled,
+  type ProgressSample,
 } from '~/utils/router-maintenance'
 
 function MaintenanceProgress({ type }: { type: 'update' | 'geodata' }) {
   const { query, mutation } = useRouterMaintenance()
   const job = query.data?.job
+  const progress = type === 'update' && job?.action === 'update' ? job.progress : undefined
+  const [sample, setSample] = useState<ProgressSample | undefined>(undefined)
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    if (progress) setSample((previous) => sampleProgress(previous, progress))
+  }, [progress?.downloaded, progress?.stage]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!jobActive(job)) return
+    const timer = window.setInterval(() => setTick((value) => value + 1), 30000)
+    return () => window.clearInterval(timer)
+  }, [job?.state]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!job || (type === 'geodata' ? job.action !== 'geodata' : !['update', 'check'].includes(job.action))) return null
   const installedSinceFailure = type === 'update' && updateTargetInstalled(job, query.data?.current || '')
   const failed = job.state === 'error' && !installedSinceFailure
@@ -43,6 +72,12 @@ function MaintenanceProgress({ type }: { type: 'update' | 'geodata' }) {
     applying: '正在加载规则库',
     finished: '已完成',
   }
+  const stageIndex = updateStageIndex(job)
+  const percent = progressPercent(progress)
+  const downloading = progress?.stage === 'downloading' || progress?.stage === 'verifying'
+  const stalled = downloadStalled(progress, sample)
+  const latest = query.data?.latest
+  const updateAvailable = !!latest && newerVersion(latest.version, query.data?.current || '')
   return (
     <div
       role={failed ? 'alert' : 'status'}
@@ -66,6 +101,65 @@ function MaintenanceProgress({ type }: { type: 'update' | 'geodata' }) {
                   : '插件更新完成'
               : phases[job.phase] || '维护任务正在执行'}
       </p>
+      {type === 'update' && job.action === 'update' && jobActive(job) && (
+        <div className="mt-3 space-y-2">
+          <ol className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+            {updateStageLabels.map((label, index) => (
+              <li
+                key={label}
+                className={`flex items-center gap-1 ${index < stageIndex ? 'text-emerald-700 dark:text-emerald-400' : index === stageIndex ? 'font-medium' : 'text-muted-foreground'}`}
+              >
+                {index < stageIndex ? (
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : index === stageIndex ? (
+                  <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <span className="h-3.5 w-3.5 rounded-full border border-current opacity-40" aria-hidden="true" />
+                )}
+                {label}
+              </li>
+            ))}
+          </ol>
+          {progress && downloading && (
+            <>
+              {percent !== undefined && (
+                <div
+                  role="progressbar"
+                  aria-label="安装包下载进度"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={percent}
+                  className="h-2 overflow-hidden rounded-full bg-muted"
+                >
+                  <div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${percent}%` }} />
+                </div>
+              )}
+              <p className="text-xs tabular-nums text-muted-foreground">
+                已下载 {formatBytes(progress.downloaded)}
+                {progress.total > 0 && ` / ${formatBytes(progress.total)}`}
+                {percent !== undefined && ` · ${percent}%`}
+                {!!sample && sample.speed > 0 && ` · ${formatBytes(sample.speed)}/s`}
+              </p>
+            </>
+          )}
+          {stalled && (
+            <p className="text-xs text-amber-700 dark:text-amber-400">
+              下载已几分钟没有进展，镜像可能连不上。可以先换个节点，或等这次任务失败后重试；原有服务和数据不受影响。
+            </p>
+          )}
+        </div>
+      )}
+      {failed && type === 'update' && job.action === 'update' && (
+        <Button
+          size="sm"
+          variant="outline"
+          className="mt-3 min-h-11"
+          disabled={mutation.isPending}
+          onClick={() => mutation.mutate(updateAvailable && !releaseCheckExpired(latest) ? 'update' : 'check')}
+        >
+          {updateAvailable && !releaseCheckExpired(latest) ? '重新更新' : '重新检查更新'}
+        </Button>
+      )}
       {failed && job.code?.startsWith('download_') && (
         <a
           className="mt-2 inline-flex min-h-11 items-center underline underline-offset-4"

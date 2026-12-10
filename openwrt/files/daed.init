@@ -4,11 +4,40 @@ USE_PROCD=1
 START=99
 STOP=10
 
+# A stopped daed can leave its daens netns behind as an orphan mount: the
+# nsfs mount is still in the mount table, but a tmpfs mounted over the
+# netns directory afterwards hides its path, so umount reports "not
+# mounted" and rm reports "busy", and the next start dies in
+# namespace_setup. Unstack the covering tmpfs mounts topmost-first, then
+# remove the nsfs mount and any leftover file before starting.
+cleanup_stale_daens() {
+	local target m
+	target=$(awk '$2 ~ /\/netns\/daens$/ { t = $2 } END { print t }' /proc/mounts)
+	if [ -n "$target" ]; then
+		awk -v target="$target" '
+			{ mp[NR] = $2; ft[NR] = $3 }
+			END {
+				for (i = NR; i >= 1; i--) {
+					if (mp[i] == target) { print mp[i]; break }
+					if (ft[i] == "tmpfs" && index(target, mp[i] "/") == 1) print mp[i]
+				}
+			}' /proc/mounts | while read -r m; do
+			logger -t daed "Removing stale daens mount: $m"
+			umount "$m" 2>/dev/null
+		done
+		rm -f "$target" 2>/dev/null
+	fi
+	# Plain leftover files (no mount) at the conventional locations.
+	rm -f /run/netns/daens /var/run/netns/daens 2>/dev/null
+	return 0
+}
+
 start_service() {
 	local enabled listen
 	config_load daed
 	config_get_bool enabled main enabled 0
 	[ "$enabled" = 1 ] || return 0
+	cleanup_stale_daens
 	if ! /usr/libexec/daed/check --check; then
 		logger -t daed 'Compatibility/configuration check failed; see Services > NaiLink.'
 		return 1

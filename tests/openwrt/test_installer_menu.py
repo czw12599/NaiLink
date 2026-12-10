@@ -445,8 +445,13 @@ esac''')
         for tag in ('openwrt-v0.7.99', 'openwrt-v0.1.0'):
             self.assertEqual(urls.count('https://api.github.com/repos/czw12599/NaiLink/releases/tags/' + tag), 1)
         self.assertIn('Accept: application/octet-stream', urls)
-        # Only the first asset re-probes the failed website (normal + IPv4).
-        self.assertEqual(urls.count('https://github.com/czw12599/NaiLink/releases/download/openwrt-v0.7.99/'), 2)
+        # Only the first asset re-probes the failed website directly
+        # (normal + IPv4); mirror fallback attempts prefix the same URL
+        # and are counted separately.
+        direct = [line for line in urls.splitlines()
+                  if line.startswith('https://github.com/czw12599/NaiLink/releases/download/openwrt-v0.7.99/')]
+        self.assertEqual(len(direct), 2)
+        self.assertIn('https://ghfast.top/https://github.com/czw12599/NaiLink/releases/download/openwrt-v0.7.99/', urls)
 
     def test_preferred_api_failure_can_recover_through_website(self):
         self.asset_api_downloader()

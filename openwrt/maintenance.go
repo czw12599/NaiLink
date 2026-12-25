@@ -806,7 +806,7 @@ func maintenanceDownloadAllowed(u *url.URL) bool {
 
 // maintenanceDownloadMirrors are the public GitHub mirrors the installer and
 // the upgrade script already use, in the same order.
-var maintenanceDownloadMirrors = []string{"https://ghfast.top", "https://gh-proxy.com"}
+var maintenanceDownloadMirrors = []string{"https://gh-proxy.com", "https://ghfast.top"}
 
 var maintenanceAssetName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,199}$`)
 
@@ -879,9 +879,9 @@ func maintenanceMirrorHTTPClient(ipv4 bool) *http.Client {
 // asset. Every mirror gets a bounded share of the transfer window so a
 // stalled mirror cannot starve the direct and API fallbacks.
 func maintenanceMirrorDownload(ctx context.Context, address, destination string, limit int64) error {
-	timeout := 30 * time.Second
+	timeout := 20 * time.Second
 	if limit > 8<<20 {
-		timeout = 2 * time.Minute
+		timeout = 90 * time.Second
 	}
 	var err error
 	for _, mirror := range maintenanceDownloadMirrors {
@@ -935,25 +935,26 @@ func maintenanceDownload(ctx context.Context, address, destination string, limit
 	}
 	ctx, cancel := context.WithTimeout(ctx, transferTimeout)
 	defer cancel()
-	err = maintenanceDownloadAttempts(ctx, address, destination, limit, "application/vnd.github+json")
-	if err == nil || ctx.Err() != nil {
-		return err
-	}
 	repository, tag, name, pinned := pinnedReleaseAsset(parsed)
-	if !pinned {
-		return err
-	}
-	// When the website route fails on reachability (DNS, connect or stall),
-	// try the mirrors the installer already uses. A mirror only ever carries
-	// one exact pinned asset, and callers verify the downloaded bytes
-	// against GitHub-published checksums before anything is installed.
-	switch downloadFailureCode(err) {
-	case "download_dns", "download_timeout", "download_connection":
+	if pinned {
+		// Router networks usually cannot reach github.com directly, so a
+		// pinned release asset goes through the mirrors first (gh-proxy.com
+		// ahead of ghfast.top); direct and API routes stay as fallbacks. A
+		// mirror only ever carries one exact pinned asset, and callers verify
+		// the downloaded bytes against GitHub-published checksums before
+		// anything is installed.
 		if mirrorErr := maintenanceMirrorDownload(ctx, address, destination, limit); mirrorErr == nil {
 			return nil
 		} else if ctx.Err() != nil {
 			return ctx.Err()
 		}
+	}
+	err = maintenanceDownloadAttempts(ctx, address, destination, limit, "application/vnd.github+json")
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+	if !pinned {
+		return err
 	}
 	// The GitHub website and its public API have different reachability on some
 	// router networks. Resolve an exact asset ID from the pinned release; never

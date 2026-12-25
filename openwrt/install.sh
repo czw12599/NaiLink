@@ -232,7 +232,7 @@ download_https_once() {
 
 # Optional mirrors for GitHub-owned downloads (NAILINK_MIRROR may hold
 # several space-separated mirror prefixes, tried in order, e.g.
-# "https://ghfast.top https://gh-proxy.com"): an explicitly configured
+# "https://gh-proxy.com https://ghfast.top"): an explicitly configured
 # mirror list is tried first, then the direct route. Without one, the
 # direct route goes first and the public mirrors the maintenance backend
 # already uses are the fallback when it cannot be reached, so a panel
@@ -256,7 +256,7 @@ download_https() {
 			fi
 			case "$dl_error" in
 			download_dns|download_timeout|download_connection)
-				for dh_mirror in https://ghfast.top https://gh-proxy.com; do
+				for dh_mirror in https://gh-proxy.com https://ghfast.top; do
 					if download_https_once "$dh_output" "${dh_mirror%/}/$dh_url" "$dh_timeout" "$dh_accept" "$dh_deadline"; then
 						return 0
 					fi

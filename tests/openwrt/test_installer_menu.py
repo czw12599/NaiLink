@@ -451,7 +451,7 @@ esac''')
         direct = [line for line in urls.splitlines()
                   if line.startswith('https://github.com/czw12599/NaiLink/releases/download/openwrt-v0.7.99/')]
         self.assertEqual(len(direct), 2)
-        self.assertIn('https://ghfast.top/https://github.com/czw12599/NaiLink/releases/download/openwrt-v0.7.99/', urls)
+        self.assertIn('https://gh-proxy.com/https://github.com/czw12599/NaiLink/releases/download/openwrt-v0.7.99/', urls)
 
     def test_preferred_api_failure_can_recover_through_website(self):
         self.asset_api_downloader()

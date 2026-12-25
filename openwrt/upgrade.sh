@@ -10,10 +10,10 @@
 # Usage: sh upgrade.sh [version]   e.g. sh upgrade.sh 0.6.95
 # With no argument the latest openwrt-v* release is used.
 # Mirrors: NAILINK_MIRROR may hold space-separated mirror prefixes tried
-# in order before the direct route (default: ghfast.top, then gh-proxy.com).
+# in order before the direct route (default: gh-proxy.com, then ghfast.top).
 
 REPO="czw12599/NaiLink"
-MIRRORS=${NAILINK_MIRROR:-"https://ghfast.top https://gh-proxy.com"}
+MIRRORS=${NAILINK_MIRROR:-"https://gh-proxy.com https://ghfast.top"}
 
 say() { printf '%s\n' "NaiLink upgrade: $*"; }
 die() { say "ERROR: $*"; exit 1; }

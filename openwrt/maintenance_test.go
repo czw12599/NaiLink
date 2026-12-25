@@ -843,7 +843,9 @@ func TestMaintenanceOfficialAssetFallback(t *testing.T) {
 			} else if err == nil || downloadFailureCode(err) != test.code || string(data) != "existing" {
 				t.Fatal("unsafe failed download", err, string(data))
 			}
-			if len(calls) > 5 {
+			// Two mirrors (each retried once), direct (retried once), then
+			// the API metadata, asset and redirect requests.
+			if len(calls) > 9 {
 				t.Fatal("unbounded retries", calls)
 			}
 		})

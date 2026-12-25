@@ -738,7 +738,9 @@ func TestMaintenanceCheckUsesOfficialFeedWhenAPILimited(t *testing.T) {
 					return downloadResponse(r, http.StatusForbidden, "API limit"), nil
 				case base + ".atom":
 					return downloadResponse(r, http.StatusOK, feed), nil
-				case base + "/download/openwrt-v0.6.33/SHA256SUMS":
+				case base + "/download/openwrt-v0.6.33/SHA256SUMS",
+					"https://gh-proxy.com/" + base + "/download/openwrt-v0.6.33/SHA256SUMS",
+					"https://ghfast.top/" + base + "/download/openwrt-v0.6.33/SHA256SUMS":
 					return downloadResponse(r, http.StatusOK, sums), nil
 				default:
 					t.Fatalf("unexpected request: %s", r.URL)
@@ -804,7 +806,9 @@ func TestMaintenanceOfficialAssetFallback(t *testing.T) {
 			http.DefaultTransport = maintenanceTransport(func(r *http.Request) (*http.Response, error) {
 				calls = append(calls, r.URL.String())
 				switch r.URL.String() {
-				case address:
+				case address,
+					"https://gh-proxy.com/" + address,
+					"https://ghfast.top/" + address:
 					return downloadResponse(r, 503, "unavailable"), nil
 				case "https://api.github.com/repos/czw12599/NaiLink/releases/tags/openwrt-v0.6.49":
 					return downloadResponse(r, 200, test.metadata), nil
